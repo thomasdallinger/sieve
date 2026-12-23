@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
         buildMenus()
         indexManager.start()
         let start = CommandLine.arguments.dropFirst().first { $0.hasPrefix("/") && FileManager.default.fileExists(atPath: $0) }
@@ -62,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         indexManager = IndexManager(exclusions: Preferences.shared.exclusions)
         indexManager.start()
     }
+
+    /// ⌘W in windows that aren't browsers (Settings, About) closes them.
+    @objc func closeRecent(_ sender: Any?) { NSApp.keyWindow?.performClose(sender) }
 
     @objc func newWindow(_ sender: Any?) {
         makeWindowController(start: NSHomeDirectory()).showWindow(nil)
@@ -117,8 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
         menu("File", [
             item("New Window", #selector(newWindow(_:)), "n"),
-            item("New Tab", #selector(BrowserWindowController.newWindowForTab(_:)), "t"),
             item("New Folder", #selector(BrowserWindowController.newFolder(_:)), "n", [.command, .shift]),
+            item("New File", #selector(BrowserWindowController.newFile(_:)), "n", [.command, .option]),
             sep(),
             item("Open", #selector(BrowserWindowController.openSelection(_:)), "o"),
             item("Open", #selector(BrowserWindowController.openSelection(_:)), down),
@@ -132,7 +136,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Move to Trash", #selector(BrowserWindowController.moveToTrash(_:)), "\u{8}"),
             item("Pin to Sidebar", #selector(BrowserWindowController.addToSidebar(_:)), "t", [.command, .control]),
             sep(),
-            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+            item("Remove from Recent", #selector(BrowserWindowController.closeRecent(_:)), "w"),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
         ])
         // The alternate "Open" (⌘↓) works but stays out of the menu.
         if let file = main.item(withTitle: "File")?.submenu, let alt = file.items.first(where: { $0.keyEquivalent == down }) {
@@ -184,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Forward", #selector(BrowserWindowController.goForward(_:)), "]"),
             item("Up One Level", #selector(BrowserWindowController.goEnclosing(_:)), up),
             sep(),
-            item("Recent Files", #selector(BrowserWindowController.goRecents(_:)), "f", [.command, .shift]),
+            item("Recently Modified", #selector(BrowserWindowController.goRecents(_:)), "f", [.command, .shift]),
             item("Home", #selector(BrowserWindowController.goHome(_:)), "h", [.command, .shift]),
             item("Desktop", #selector(BrowserWindowController.goDesktop(_:)), "d", [.command, .shift]),
             item("Documents", #selector(BrowserWindowController.goDocuments(_:)), "o", [.command, .shift]),
@@ -192,19 +197,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Applications", #selector(BrowserWindowController.goApplications(_:)), "a", [.command, .shift]),
             item("Startup Disk", #selector(BrowserWindowController.goComputer(_:)), "c", [.command, .shift]),
             sep(),
-            item("Jump to Path…", #selector(BrowserWindowController.goToPath(_:)), "l"),
-            item("Jump to Path…", #selector(BrowserWindowController.goToPath(_:)), "g", [.command, .shift]),
+            item("Command Bar…", #selector(BrowserWindowController.goToPath(_:)), "l"),
+            item("Command Bar…", #selector(BrowserWindowController.goToPath(_:)), "g", [.command, .shift]),
+            item("Command Bar…", #selector(BrowserWindowController.goToPath(_:)), "t"),
         ])
-        if let go = main.item(withTitle: "Go")?.submenu, let alt = go.items.last {
-            alt.isHidden = true
-            alt.allowsKeyEquivalentWhenHidden = true
+        if let go = main.item(withTitle: "Go")?.submenu {
+            for alt in go.items.suffix(2) {
+                alt.isHidden = true
+                alt.allowsKeyEquivalentWhenHidden = true
+            }
         }
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
         windowMenu.addItem(item("Zoom", #selector(NSWindow.performZoom(_:))))
         windowMenu.addItem(sep())
-        windowMenu.addItem(item("Show Previous Tab", #selector(NSWindow.selectPreviousTab(_:)), "\t", [.control, .shift]))
-        windowMenu.addItem(item("Show Next Tab", #selector(NSWindow.selectNextTab(_:)), "\t", [.control]))
+        windowMenu.addItem(item("Previous in Recent", #selector(BrowserWindowController.showPreviousRecent(_:)), "\t", [.control, .shift]))
+        windowMenu.addItem(item("Next in Recent", #selector(BrowserWindowController.showNextRecent(_:)), "\t", [.control]))
         windowMenu.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))))
         let windowItem = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
         windowItem.submenu = windowMenu

@@ -56,10 +56,17 @@ final class FileTableView: NSTableView {
     override func drawBackground(inClipRect clipRect: NSRect) {
         super.drawBackground(inClipRect: clipRect)
         guard numberOfRows == 0, let emptyMessage else { return }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.tertiaryLabelColor]
-        let size = emptyMessage.size(withAttributes: attrs)
-        let visible = enclosingScrollView?.documentVisibleRect ?? bounds
-        emptyMessage.draw(at: NSPoint(x: visible.midX - size.width / 2, y: visible.minY + 28), withAttributes: attrs)
+        drawEmptyMessage(emptyMessage)
+    }
+}
+
+extension NSTableView {
+    /// Centred in what is visible of the table.
+    func drawEmptyMessage(_ message: String) {
+        let attrs: [NSAttributedString.Key: Any] = [.font: Theme.nameFont, .foregroundColor: NSColor.tertiaryLabelColor]
+        let size = message.size(withAttributes: attrs)
+        let visible = visibleRect
+        message.draw(at: NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2), withAttributes: attrs)
     }
 }
 
@@ -85,8 +92,8 @@ final class FileCellView: NSTableCellView {
         accessory.textColor = .tertiaryLabelColor
         accessory.alignment = .right
         accessory.lineBreakMode = .byTruncatingTail
-        chevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        name.font = Theme.nameFont
+        chevron.image = IconProvider.glyph("chevron.right", points: 8)
         chevron.contentTintColor = .tertiaryLabelColor
         for v in [icon, name, accessory, chevron] as [NSView] { addSubview(v) }
         imageView = icon
@@ -98,12 +105,13 @@ final class FileCellView: NSTableCellView {
     func configure(_ item: FileItem, query: SearchQuery? = nil, accessoryText: String? = nil, showChevron: Bool = false) {
         self.item = item
         currentQuery = query
-        icon.image = IconProvider.shared.icon(for: item)
+        icon.image = IconProvider.shared.icon(for: item, ink: backgroundStyle == .emphasized)
         name.attributedStringValue = Theme.name(item, query: query, dimmed: item.isHidden)
         icon.alphaValue = item.isHidden ? 0.55 : 1
         accessory.stringValue = accessoryText ?? ""
         accessory.isHidden = accessoryText == nil
         chevron.isHidden = !showChevron
+        tintIcon(emphasized: backgroundStyle == .emphasized)
         toolTip = item.name
         layoutContents()
     }
@@ -115,29 +123,36 @@ final class FileCellView: NSTableCellView {
         layoutContents()
     }
 
+    private func tintIcon(emphasized: Bool) {
+        icon.contentTintColor = emphasized ? nil : item?.isContainer == true ? Theme.accent : .secondaryLabelColor
+    }
+
     private func layoutContents() {
         let h = bounds.height, w = bounds.width
-        icon.frame = NSRect(x: 4, y: (h - 18) / 2, width: 18, height: 18)
-        var right = w - 4
+        icon.frame = NSRect(x: Theme.gutter - 1, y: (h - 18) / 2, width: 18, height: 18)
+        var right = w - Theme.gutter
         if !chevron.isHidden {
             chevron.frame = NSRect(x: right - 10, y: (h - 12) / 2, width: 10, height: 12)
             right -= 16
         }
         if !accessory.isHidden {
-            let aw = min(w * 0.42, ceil(accessory.attributedStringValue.size().width) + 4)
-            accessory.frame = NSRect(x: right - aw, y: (h - 15) / 2, width: aw, height: 15)
+            let aw = min(w * 0.42, ceil(accessory.attributedStringValue.size().width) + 4), ah = Theme.lineHeight(Theme.smallFont)
+            accessory.frame = NSRect(x: right - aw, y: (h - ah) / 2, width: aw, height: ah)
             right -= aw + 8
         }
-        name.frame = NSRect(x: 28, y: (h - 17) / 2, width: max(10, right - 28), height: 17)
+        let x = Theme.gutter + 24, line = Theme.lineHeight(Theme.nameFont)
+        name.frame = NSRect(x: x, y: (h - line) / 2, width: max(10, right - x), height: line)
     }
 
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet {
             let emphasized = backgroundStyle == .emphasized
-            chevron.contentTintColor = emphasized ? .white : .tertiaryLabelColor
-            accessory.textColor = emphasized ? NSColor.white.withAlphaComponent(0.8) : Theme.accentText
+            tintIcon(emphasized: emphasized)
+            if let item { icon.image = IconProvider.shared.icon(for: item, ink: emphasized) }
+            chevron.image = IconProvider.glyph("chevron.right", points: 8, ink: emphasized)
+            accessory.textColor = emphasized ? Theme.onSelection.withAlphaComponent(0.75) : Theme.accentText
             if let item, !name.isEditable {
-                // Highlights read badly on the accent fill; plain white text on selection.
+                // Highlights read badly on the accent fill; plain ink text on selection.
                 name.attributedStringValue = Theme.name(item, query: currentQuery, dimmed: item.isHidden, onSelection: emphasized)
             }
         }
@@ -150,7 +165,8 @@ final class FileCellView: NSTableCellView {
         name.isEditable = true
         name.isSelectable = true
         name.drawsBackground = true
-        name.backgroundColor = .textBackgroundColor
+        name.backgroundColor = Theme.card
+        name.textColor = .labelColor
         name.stringValue = item.name
         window.makeFirstResponder(name)
         let stemLength = (item.displayParts.stem as NSString).length
@@ -205,20 +221,55 @@ func styleFileTable(_ table: NSTableView, rowHeight: CGFloat = Theme.rowHeight) 
     table.usesAutomaticRowHeights = false
     table.focusRingType = .none
     table.setDraggingSourceOperationMask([.copy, .move, .link], forLocal: false)
-    table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
+    // .generic is what ⌘ asks for (always move), .link is how the sidebar pins a dropped folder.
+    table.setDraggingSourceOperationMask([.copy, .move, .link, .generic], forLocal: true)
     table.registerForDraggedTypes([.fileURL])
     table.draggingDestinationFeedbackStyle = .regular
+    if let header = table.headerView { header.frame.size.height = 28 }
 }
 
 func makeScrollView(for table: NSTableView) -> NSScrollView {
-    let scroll = NSScrollView()
-    scroll.documentView = table
+    let scroll = TableScrollView(table: table)
+    scroll.automaticallyAdjustsContentInsets = false
     scroll.contentInsets = NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
-    scroll.hasVerticalScroller = true
-    scroll.autohidesScrollers = true
-    scroll.drawsBackground = false
-    scroll.borderType = .noBorder
     return scroll
+}
+
+/// Column title in the app's type, lined up with the cells below it.
+final class HeaderCell: NSTableHeaderCell {
+    var leading: CGFloat = 8
+    var trailing: CGFloat = 8
+
+    convenience init(_ title: String, alignment: NSTextAlignment = .left, leading: CGFloat = 8) {
+        self.init(textCell: title.lowercased())
+        self.alignment = alignment
+        self.leading = leading
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+        Theme.card.setFill()
+        cellFrame.fill()
+        Theme.cardBorder.setFill()
+        NSRect(x: cellFrame.minX, y: cellFrame.maxY - 1, width: cellFrame.width, height: 1).fill()
+        drawInterior(withFrame: cellFrame, in: controlView)
+    }
+
+    override func highlight(_ flag: Bool, withFrame cellFrame: NSRect, in controlView: NSView) { draw(withFrame: cellFrame, in: controlView) }
+
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        let sorted = sortSymbol != nil
+        let style = NSMutableParagraphStyle()
+        style.alignment = alignment
+        style.lineBreakMode = .byTruncatingTail
+        let text = NSAttributedString(string: stringValue + (sorted ? " " + sortSymbol! : ""), attributes: [
+            .font: Theme.mono(10.5, .medium), .foregroundColor: sorted ? Theme.accentText : NSColor.secondaryLabelColor, .paragraphStyle: style])
+        let height = ceil(text.size().height)
+        text.draw(in: NSRect(x: cellFrame.minX + leading, y: cellFrame.midY - height / 2, width: max(0, cellFrame.width - leading - trailing), height: height))
+    }
+
+    /// "↑" or "↓" on the column that sorts.
+    var sortSymbol: String?
+    override func drawSortIndicator(withFrame cellFrame: NSRect, in controlView: NSView, ascending: Bool, priority: Int) {}
 }
 
 /// Single-line secondary text cell (dates, sizes, kinds, locations), vertically centered with side padding.
@@ -246,7 +297,7 @@ final class TextCell: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var backgroundStyle: NSView.BackgroundStyle {
-        didSet { label.textColor = backgroundStyle == .emphasized ? NSColor.white.withAlphaComponent(0.9) : .secondaryLabelColor }
+        didSet { label.textColor = backgroundStyle == .emphasized ? Theme.onSelection.withAlphaComponent(0.8) : .secondaryLabelColor }
     }
 }
 

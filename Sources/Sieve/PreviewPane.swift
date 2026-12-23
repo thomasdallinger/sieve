@@ -1,50 +1,53 @@
 import AppKit
+import AVKit
 import ImageIO
 import Quartz
 import SieveCore
 
-/// Quick Look preview plus the facts people actually look for (kind, size, dates, dimensions, location).
+/// Preview plus the facts people actually look for (kind, size, dates, dimensions, location).
 /// Used as the last column in column view and as the side pane in list and search views.
 final class PreviewPane: NSView {
     private let quickLook: QLPreviewView
+    /// Video and sound get a plain player that waits for its play button. Quick Look starts them on its own.
+    private let player = AVPlayerView()
     private let iconView = NSImageView()
     private let title = NSTextField(wrappingLabelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private let grid = NSGridView()
-    private let openButton = NSButton(title: "Open", target: nil, action: nil)
-    private let copyButton = NSButton(title: "Copy Path", target: nil, action: nil)
-    private let placeholder = NSTextField(labelWithString: "Select a file to preview it")
+    private lazy var openButton = PillButton(title: "open", target: self, action: #selector(openItem))
+    private lazy var copyButton = PillButton(title: "copy path", target: self, action: #selector(copyPath))
+    private let placeholder = NSTextField(labelWithString: "select a file to preview it")
     private var items: [FileItem] = []
+    /// What the preview area shows now, so refreshing the list doesn't restart it.
+    private var shown: (path: String, modified: Double)?
     private var pendingUpdate: DispatchWorkItem?
     private var metadataGeneration = 0
 
     override init(frame: NSRect) {
         quickLook = QLPreviewView(frame: .zero, style: .compact)!
         super.init(frame: frame)
-        quickLook.autostarts = true
+        quickLook.autostarts = false
         quickLook.shouldCloseWithWindow = false
+        player.controlsStyle = .inline
+        player.showsFullScreenToggleButton = true
+        player.wantsLayer = true
+        player.layer?.cornerRadius = Theme.rowRadius
+        player.layer?.masksToBounds = true
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        title.font = .systemFont(ofSize: 15, weight: .semibold)
-        title.alignment = .center
+        title.font = Theme.mono(13, .semibold)
         title.maximumNumberOfLines = 3
-        title.lineBreakMode = .byTruncatingMiddle
-        subtitle.font = .systemFont(ofSize: 12)
+        title.lineBreakMode = .byCharWrapping
+        title.cell?.truncatesLastVisibleLine = true
+        title.isSelectable = true
+        subtitle.font = Theme.smallFont
         subtitle.textColor = .secondaryLabelColor
-        subtitle.alignment = .center
-        grid.rowSpacing = 5
-        grid.columnSpacing = 10
-        for b in [openButton, copyButton] {
-            b.bezelStyle = .rounded
-            b.controlSize = .regular
-            b.target = self
-        }
-        openButton.action = #selector(openItem)
-        openButton.bezelColor = Theme.selection
-        openButton.keyEquivalent = ""
-        copyButton.action = #selector(copyPath)
+        grid.rowSpacing = 6
+        grid.columnSpacing = 14
+        openButton.isOn = true
+        placeholder.font = Theme.nameFont
         placeholder.textColor = .tertiaryLabelColor
         placeholder.alignment = .center
-        for v in [quickLook, iconView, title, subtitle, grid, openButton, copyButton, placeholder] as [NSView] {
+        for v in [quickLook, player, iconView, title, subtitle, grid, openButton, copyButton, placeholder] as [NSView] {
             addSubview(v)
         }
         showPlaceholder()
@@ -53,6 +56,12 @@ final class PreviewPane: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    /// Leaving the window (another column opens, search ends) stops whatever is playing.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { player.player?.pause() }
+    }
 
     func show(_ items: [FileItem]) {
         pendingUpdate?.cancel()
@@ -66,14 +75,42 @@ final class PreviewPane: NSView {
     func clear() {
         pendingUpdate?.cancel()
         items = []
+        metadataGeneration += 1
         showPlaceholder()
     }
 
-    private func showPlaceholder() {
+    private func clearMedia() {
+        shown = nil
         quickLook.previewItem = nil
-        for v in [quickLook, iconView, title, subtitle, grid, openButton, copyButton] as [NSView] { v.isHidden = true }
+        player.player?.pause()
+        player.player = nil
+        quickLook.isHidden = true
+        player.isHidden = true
+    }
+
+    private func showPlaceholder() {
+        clearMedia()
+        for v in [iconView, title, subtitle, grid, openButton, copyButton] as [NSView] { v.isHidden = true }
         placeholder.isHidden = false
         needsLayout = true
+    }
+
+    /// Formats the system player opens; anything else falls back to Quick Look, which doesn't autostart either.
+    private static let playable: Set<String> = ["mp4", "m4v", "mov", "mp3", "m4a", "aac", "wav", "aif", "aiff", "caf", "flac"]
+
+    private func showMedia(_ item: FileItem) {
+        if let shown, shown.path == item.path, shown.modified == item.modified { return }
+        clearMedia()
+        if Self.playable.contains(item.ext) {
+            let media = AVPlayer(url: item.url)
+            media.automaticallyWaitsToMinimizeStalling = false
+            player.player = media
+            player.isHidden = false
+        } else {
+            quickLook.previewItem = item.url as NSURL
+            quickLook.isHidden = false
+        }
+        shown = (item.path, item.modified)
     }
 
     private func update() {
@@ -82,27 +119,28 @@ final class PreviewPane: NSView {
         for v in [title, subtitle, grid, openButton, copyButton] as [NSView] { v.isHidden = false }
         metadataGeneration += 1
         if items.count == 1, let item = items.first {
-            let canPreview = !item.isContainer
-            quickLook.isHidden = !canPreview
-            iconView.isHidden = canPreview
-            if canPreview { quickLook.previewItem = item.url as NSURL } else { quickLook.previewItem = nil; iconView.image = IconProvider.shared.icon(forPath: item.path) }
+            iconView.isHidden = !item.isContainer
+            if item.isContainer {
+                clearMedia()
+                iconView.image = IconProvider.glyph("folder.fill", points: 56)
+                iconView.contentTintColor = Theme.accent
+            } else {
+                showMedia(item)
+            }
             title.stringValue = item.name
-            subtitle.stringValue = item.isContainer ? "Folder" : "\(Format.kind(item)) · \(Format.size(item.size))"
+            subtitle.stringValue = item.isContainer ? "folder" : "\(Format.kind(item)) · \(Format.size(item.size))"
             var rows: [(String, String)] = [
-                ("Modified", Format.longDate(item.modified)),
-                ("Created", Format.longDate(item.created)),
+                ("modified", Format.longDate(item.modified)),
+                ("created", Format.longDate(item.created)),
             ]
-            if let added = item.addedDate { rows.append(("Added", Format.longDate(added.timeIntervalSince1970))) }
-            rows.append(("Where", Format.displayPath(item.parentPath)))
+            if let added = item.addedDate { rows.append(("added", Format.longDate(added.timeIntervalSince1970))) }
+            rows.append(("where", Format.displayPath(item.parentPath)))
             setRows(rows)
-            openButton.isHidden = false
             loadDimensions(item, generation: metadataGeneration, rows: rows)
         } else {
-            quickLook.isHidden = true
-            quickLook.previewItem = nil
+            clearMedia()
             iconView.isHidden = false
-            iconView.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 64, weight: .ultraLight))
+            iconView.image = IconProvider.glyph("square.stack.3d.up", points: 52)
             iconView.contentTintColor = .tertiaryLabelColor
             title.stringValue = Format.count(items.count, "item")
             let bytes = items.reduce(Int64(0)) { $0 + $1.size }
@@ -110,7 +148,6 @@ final class PreviewPane: NSView {
             subtitle.stringValue = [folders > 0 ? Format.count(folders, "folder") : nil, bytes > 0 ? Format.size(bytes) : nil]
                 .compactMap { $0 }.joined(separator: " · ")
             setRows([])
-            openButton.isHidden = false
         }
         needsLayout = true
     }
@@ -121,11 +158,11 @@ final class PreviewPane: NSView {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var extra: (String, String)?
             if item.categories.contains(.pdf), let doc = CGPDFDocument(url as CFURL) {
-                extra = ("Pages", "\(doc.numberOfPages)")
+                extra = ("pages", "\(doc.numberOfPages)")
             } else if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                       let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
                       let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int {
-                extra = ("Dimensions", "\(w) × \(h)")
+                extra = ("pixels", "\(w) × \(h)")
             }
             guard let extra else { return }
             DispatchQueue.main.async {
@@ -142,54 +179,63 @@ final class PreviewPane: NSView {
         while grid.numberOfRows > 0 { grid.removeRow(at: 0) }
         for (label, value) in rows {
             let l = NSTextField(labelWithString: label)
-            l.font = .systemFont(ofSize: 11)
-            l.textColor = .secondaryLabelColor
-            l.alignment = .right
+            l.font = Theme.smallFont
+            l.textColor = .tertiaryLabelColor
             let v = NSTextField(labelWithString: value)
-            v.font = .systemFont(ofSize: 11)
+            v.font = Theme.smallFont
             v.textColor = .labelColor
             v.lineBreakMode = .byTruncatingMiddle
             v.isSelectable = true
+            v.toolTip = value
+            v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             grid.addRow(with: [l, v])
         }
-        if grid.numberOfColumns > 0 {
-            grid.column(at: 0).width = 74
-            grid.column(at: 0).xPlacement = .trailing
-            grid.column(at: 1).xPlacement = .leading
-        }
+        if grid.numberOfColumns > 0 { grid.column(at: 0).width = 60 }
     }
 
     override func layout() {
         super.layout()
-        let inset: CGFloat = 20
-        let width = bounds.width - inset * 2
-        placeholder.frame = NSRect(x: inset, y: bounds.midY - 10, width: width, height: 20)
-        var y: CGFloat = 20
-        let previewHeight = min(max(160, bounds.height * 0.48), width * 1.1)
-        if !quickLook.isHidden {
+        let inset: CGFloat = 16
+        let width = max(0, bounds.width - inset * 2)
+        let line = Theme.lineHeight(Theme.nameFont)
+        placeholder.frame = NSRect(x: inset, y: (bounds.height - line) / 2, width: width, height: line)
+        var y = inset
+        let previewHeight = min(max(160, bounds.height * 0.5), width * 1.1)
+        if !quickLook.isHidden || !player.isHidden {
             quickLook.frame = NSRect(x: inset, y: y, width: width, height: previewHeight)
-            y += previewHeight + 14
+            player.frame = quickLook.frame
+            y += previewHeight + 16
         } else if !iconView.isHidden {
-            let s = min(128, previewHeight)
-            iconView.frame = NSRect(x: bounds.midX - s / 2, y: y + 12, width: s, height: s)
-            y += s + 30
+            let s: CGFloat = 96
+            iconView.frame = NSRect(x: (bounds.width - s) / 2, y: y + 20, width: s, height: s)
+            y += s + 48
         }
         title.preferredMaxLayoutWidth = width
-        let titleHeight = min(60, title.intrinsicContentSize.height)
-        title.frame = NSRect(x: inset, y: y, width: width, height: titleHeight)
-        y += titleHeight + 2
-        subtitle.frame = NSRect(x: inset, y: y, width: width, height: 16)
-        y += 26
-        let gridSize = grid.fittingSize
-        grid.frame = NSRect(x: max(inset, bounds.midX - gridSize.width / 2), y: y, width: min(width, gridSize.width), height: gridSize.height)
-        y += gridSize.height + 16
-        let bw: CGFloat = 96, gap: CGFloat = 8
-        let total = openButton.isHidden ? bw : bw * 2 + gap
-        var x = bounds.midX - total / 2
-        if !openButton.isHidden { openButton.frame = NSRect(x: x, y: y, width: bw, height: 24); x += bw + gap }
-        copyButton.frame = NSRect(x: x, y: y, width: bw, height: 24)
+        let titleHeight = min(56, title.intrinsicContentSize.height)
+        title.frame = NSRect(x: inset - 2, y: y, width: width + 4, height: titleHeight)
+        y += titleHeight + 4
+        subtitle.frame = NSRect(x: inset - 2, y: y, width: width + 4, height: Theme.lineHeight(Theme.smallFont))
+        y += Theme.lineHeight(Theme.smallFont) + 14
+        var x = inset
+        for button in [openButton, copyButton] {
+            let size = button.intrinsicContentSize
+            button.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
+            x += size.width + 6
+        }
+        y += 22 + 18
+        grid.frame = NSRect(x: inset, y: y, width: width, height: grid.fittingSize.height)
     }
 
-    @objc private func openItem() { FileActions.open(items) }
+    @objc private func openItem() {
+        player.player?.pause()
+        FileActions.open(items)
+    }
     @objc private func copyPath() { FileActions.copyPaths(items) }
+
+    #if DEBUG || SCENARIO
+    var playbackState: String {
+        if let p = player.player { return "player rate \(p.rate) at \(p.currentTime().seconds)" }
+        return shown == nil ? "nothing" : "quick look, autostarts \(quickLook.autostarts)"
+    }
+    #endif
 }

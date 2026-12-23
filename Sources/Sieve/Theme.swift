@@ -2,21 +2,37 @@ import AppKit
 import SieveCore
 import SwiftUI
 
-/// Sieve's visual language: content floats on cards over a cool ink canvas, one violet accent marks what is
-/// selected or matched, and everything else stays in three levels of grey.
+/// Sieve's visual language: a terminal with the manners of a modern app. Everything is set in the system
+/// monospace, panes are thin-ruled cards on an ink canvas, and one amber (the colour of old phosphor screens)
+/// marks where you are, what matched and what is active. See DESIGN.md.
 enum Theme {
     static let rowHeight: CGFloat = 26
-    static let searchRowHeight: CGFloat = 30
-    static let nameFont = NSFont.systemFont(ofSize: 13)
-    static let smallFont = NSFont.systemFont(ofSize: 11)
-    static let monoDigits = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-    static let headerFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
-    static let motion: TimeInterval = 0.16
-    static let cardRadius: CGFloat = 10
+    static let searchRowHeight: CGFloat = 28
+    static let nameFont = mono(12)
+    static let smallFont = mono(11)
+    static let headerFont = mono(12, .semibold)
+    static let motion: TimeInterval = 0.18
+    static let cardRadius: CGFloat = 8
     static let cardGap: CGFloat = 8
-    static let rowRadius: CGFloat = 7
+    static let rowRadius: CGFloat = 5
+    /// Distance from a pane's edge to its content, shared by headers, rows, bars and the status line.
+    static let gutter: CGFloat = 14
+
+    static func mono(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont { .monospacedSystemFont(ofSize: size, weight: weight) }
+
+    /// Exact height of a one-line label, so manually laid out text sits on the row's centre.
+    static func lineHeight(_ font: NSFont) -> CGFloat {
+        if let hit = lineHeights[font] { return hit }
+        let label = NSTextField(labelWithString: "Ág")
+        label.font = font
+        let height = ceil(label.intrinsicContentSize.height)
+        lineHeights[font] = height
+        return height
+    }
+    private static var lineHeights: [NSFont: CGFloat] = [:]
 
     static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    static let easeOut = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.2, 1)
 
     private static func dynamic(_ name: String, light: UInt32, dark: UInt32, alpha: CGFloat = 1, darkAlpha: CGFloat? = nil) -> NSColor {
         NSColor(name: name) { appearance in
@@ -30,21 +46,23 @@ enum Theme {
                 blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
     }
 
-    /// Sieve violet: selection, active filters, matches, the AI lane.
-    static let accent = dynamic("SieveAccent", light: 0x5B4CF0, dark: 0x8F84FF)
-    /// Solid selection behind white text (deeper than `accent` in dark mode for contrast).
-    static let selection = dynamic("SieveSelection", light: 0x5B4CF0, dark: 0x6352F0)
-    /// The accent as a quiet tint: unfocused selection trail, chip backgrounds, match highlights.
-    static let accentSoft = dynamic("SieveAccentSoft", light: 0x5B4CF0, dark: 0x8F84FF, alpha: 0.13, darkAlpha: 0.24)
+    /// Phosphor amber: the prompt, folders, matches, active places. Darker on paper so it stays readable.
+    static let accent = dynamic("SieveAccent", light: 0xA35F00, dark: 0xFFB224)
+    /// Solid selection. Text on it is ink, like inverse video.
+    static let selection = dynamic("SieveSelection", light: 0xFFB224, dark: 0xFFB224)
+    static let onSelection = rgb(0x1A1203)
+    /// The accent as a quiet tint: selection trail, match highlights, drop targets.
+    static let accentSoft = dynamic("SieveAccentSoft", light: 0xE69100, dark: 0xFFB224, alpha: 0.2, darkAlpha: 0.15)
     /// Text on the accent tint.
-    static let accentText = dynamic("SieveAccentText", light: 0x3F31D1, dark: 0xB4ACFF)
-    /// Window background behind the cards.
-    static let canvas = dynamic("SieveCanvas", light: 0xEDEDF2, dark: 0x111115)
-    /// Cards: columns, lists, results, preview.
-    static let card = dynamic("SieveCard", light: 0xFFFFFF, dark: 0x1A1A20)
-    static let cardBorder = dynamic("SieveCardBorder", light: 0x000000, dark: 0xFFFFFF, alpha: 0.07)
-    static let hover = dynamic("SieveHover", light: 0x000000, dark: 0xFFFFFF, alpha: 0.045)
-    static let sidebar = dynamic("SieveSidebar", light: 0xE6E6EC, dark: 0x0C0C0F)
+    static let accentText = dynamic("SieveAccentText", light: 0x7D4800, dark: 0xFFC95C)
+    /// Window background behind the panes.
+    static let canvas = dynamic("SieveCanvas", light: 0xEAE9E4, dark: 0x0C0D0F)
+    /// Panes: columns, lists, results, preview.
+    static let card = dynamic("SieveCard", light: 0xFBFAF7, dark: 0x131518)
+    static let cardBorder = dynamic("SieveCardBorder", light: 0x000000, dark: 0xFFFFFF, alpha: 0.1, darkAlpha: 0.085)
+    static let hover = dynamic("SieveHover", light: 0x000000, dark: 0xFFFFFF, alpha: 0.05, darkAlpha: 0.055)
+    static let sidebar = dynamic("SieveSidebar", light: 0xE2E1DA, dark: 0x090A0B)
+    static let live = dynamic("SieveLive", light: 0x2F7D4F, dark: 0x5FD38D)
 
     static var swiftAccent: Color { Color(nsColor: accent) }
 
@@ -52,15 +70,15 @@ enum Theme {
     static func name(_ item: FileItem, query: SearchQuery? = nil, font: NSFont = nameFont, dimmed: Bool = false,
                      onSelection: Bool = false) -> NSAttributedString {
         let (stem, ext) = item.displayParts
-        let primary: NSColor = onSelection ? .white : dimmed ? .secondaryLabelColor : .labelColor
-        let secondary: NSColor = onSelection ? NSColor.white.withAlphaComponent(0.7) : .secondaryLabelColor
+        let primary: NSColor = onSelection ? Theme.onSelection : dimmed ? .secondaryLabelColor : .labelColor
+        let secondary: NSColor = onSelection ? Theme.onSelection.withAlphaComponent(0.68) : .secondaryLabelColor
         let out = NSMutableAttributedString(string: stem, attributes: [.font: font, .foregroundColor: primary])
         if !ext.isEmpty {
             out.append(NSAttributedString(string: ext, attributes: [.font: font, .foregroundColor: secondary]))
         }
         if let query, !query.isEmpty {
             let full = out.string
-            let bold = NSFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+            let bold = mono(font.pointSize, .semibold)
             for range in query.highlightRanges(in: full) {
                 let ns = NSRange(range, in: full)
                 if onSelection {
@@ -77,22 +95,80 @@ enum Theme {
     }
 }
 
-/// Row with Sieve's selection: a solid accent pill where the keyboard is, a soft tinted pill for the trail of
-/// folders behind it, and a faint hover.
-final class SieveRowView: NSTableRowView {
-    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
-    private var tracking: NSTrackingArea?
+/// A row that can show the pointer is over it. `HoverTracker` decides which one that is.
+protocol HoverRow: NSTableRowView {
+    var hovering: Bool { get set }
+}
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
+/// Keeps exactly one row of a table hovered. Rows can't track the pointer themselves: when the table scrolls
+/// under a resting pointer AppKit sends them no exit events, so every row that passes by stays lit.
+final class HoverTracker: NSResponder {
+    private weak var table: NSTableView?
+    private weak var current: NSTableRowView?
+    private var area: NSTrackingArea?
+    #if DEBUG || SCENARIO
+    /// Stands in for the pointer in scripted runs (window coordinates).
+    static var scriptedPointer: NSPoint?
+    #endif
+
+    init(table: NSTableView, scrollView: NSScrollView) {
+        self.table = table
+        super.init()
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        table.addTrackingArea(area)
+        self.area = area
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(update), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseEntered(with event: NSEvent) { update() }
+    override func mouseMoved(with event: NSEvent) { update() }
+    override func mouseExited(with event: NSEvent) { set(nil) }
+
+    /// Lights the row under the pointer, wherever the pointer or the content just moved.
+    @objc func update() {
+        guard let table, let window = table.window else { set(nil); return }
+        var pointer = window.mouseLocationOutsideOfEventStream
+        var active = window.isKeyWindow
+        #if DEBUG || SCENARIO
+        if let scripted = Self.scriptedPointer { pointer = scripted; active = true }
+        #endif
+        let point = table.convert(pointer, from: nil)
+        guard active, table.visibleRect.contains(point) else { set(nil); return }
+        let row = table.row(at: point)
+        set(row >= 0 ? table.rowView(atRow: row, makeIfNecessary: false) : nil)
+    }
+
+    private func set(_ row: NSTableRowView?) {
+        guard row !== current else { return }
+        (current as? HoverRow)?.hovering = false
+        current = row
+        (row as? HoverRow)?.hovering = true
+    }
+}
+
+/// Scroll view of a table with `HoverTracker` attached.
+final class TableScrollView: NSScrollView {
+    private var hover: HoverTracker?
+
+    convenience init(table: NSTableView) {
+        self.init()
+        documentView = table
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        drawsBackground = false
+        borderType = .noBorder
+        hover = HoverTracker(table: table, scrollView: self)
+    }
+}
+
+/// Row with Sieve's selection: a solid amber block where the keyboard is, a tinted one for the trail of folders
+/// behind it, a faint hover, and an outline while something is dragged onto it.
+final class SieveRowView: NSTableRowView, HoverRow {
+    var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
 
     private var pill: NSBezierPath {
         NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 1), xRadius: Theme.rowRadius, yRadius: Theme.rowRadius)
@@ -109,13 +185,39 @@ final class SieveRowView: NSTableRowView {
         pill.fill()
     }
 
-    /// Text on the soft trail pill stays dark; only the solid pill turns it white.
+    override func drawDraggingDestinationFeedback(in dirtyRect: NSRect) { drawDropTarget(in: bounds.insetBy(dx: 5, dy: 1)) }
+
+    /// The outline triangle, too, is ink on the amber block instead of white.
+    override func layout() {
+        super.layout()
+        tintTriangle()
+    }
+    override var isEmphasized: Bool { didSet { tintTriangle() } }
+    override var isSelected: Bool { didSet { tintTriangle() } }
+    private func tintTriangle() {
+        for case let button as NSButton in subviews {
+            button.cell?.backgroundStyle = .normal
+            button.contentTintColor = isSelected && isEmphasized ? Theme.onSelection : .tertiaryLabelColor
+        }
+    }
+
+    /// Text on the soft trail pill stays as it is; only the solid block turns it to ink.
     override var interiorBackgroundStyle: NSView.BackgroundStyle {
         isSelected && isEmphasized ? .emphasized : .normal
     }
 }
 
-/// Rounded card on the canvas. Content added to `contentView` is clipped to the rounded corners.
+/// The one look for "drop it here", used by rows, the sidebar and the breadcrumbs.
+func drawDropTarget(in rect: NSRect) {
+    let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.75, dy: 0.75), xRadius: Theme.rowRadius, yRadius: Theme.rowRadius)
+    Theme.accentSoft.setFill()
+    path.fill()
+    Theme.accent.setStroke()
+    path.lineWidth = 1.5
+    path.stroke()
+}
+
+/// Rounded, thin-ruled pane on the canvas. Content added to `contentView` is clipped to the rounded corners.
 final class CardView: NSView {
     let contentView = NSView()
 
@@ -164,9 +266,10 @@ final class FillView: NSView {
     }
 }
 
-/// Small rounded toggle used for scopes: accent when selected, quiet tint otherwise.
+/// Small text button: amber block when on, quiet tint otherwise.
 final class PillButton: NSButton {
     var isOn = false { didSet { updateLook() } }
+    private var hovering = false { didSet { updateLook() } }
 
     convenience init(title: String, target: AnyObject?, action: Selector) {
         self.init(frame: .zero)
@@ -175,16 +278,21 @@ final class PillButton: NSButton {
         self.action = action
         isBordered = false
         wantsLayer = true
-        layer?.cornerRadius = 7
+        layer?.cornerRadius = Theme.rowRadius
         layer?.cornerCurve = .continuous
-        font = .systemFont(ofSize: 12, weight: .medium)
+        font = Theme.mono(11, .medium)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
         updateLook()
     }
 
+    override var title: String { didSet { updateLook() } }
+
     override var intrinsicContentSize: NSSize {
-        let size = super.intrinsicContentSize
-        return NSSize(width: size.width + 20, height: 24)
+        NSSize(width: ceil(attributedTitle.size().width) + 20, height: 22)
     }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -193,10 +301,39 @@ final class PillButton: NSButton {
 
     private func updateLook() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = (isOn ? Theme.selection : Theme.hover).cgColor
+            let quiet = hovering ? NSColor.labelColor.withAlphaComponent(0.13) : Theme.hover
+            layer?.backgroundColor = (isOn ? Theme.selection : quiet).cgColor
         }
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
         attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: font ?? NSFont.systemFont(ofSize: 12), .foregroundColor: isOn ? NSColor.white : NSColor.labelColor,
+            .font: font ?? Theme.smallFont, .foregroundColor: isOn ? Theme.onSelection : NSColor.labelColor, .paragraphStyle: style,
         ])
     }
+}
+
+/// Borderless symbol button that appears in amber under the pointer (pin, remove, new item …).
+final class GlyphButton: NSButton {
+    private var onPress: (() -> Void)?
+
+    convenience init(_ symbol: String, _ label: String, size: CGFloat = 10, onPress: @escaping () -> Void) {
+        self.init(frame: .zero)
+        self.onPress = onPress
+        set(symbol, label, size: size)
+        isBordered = false
+        imagePosition = .imageOnly
+        contentTintColor = .secondaryLabelColor
+        target = self
+        action = #selector(pressed)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    func set(_ symbol: String, _ label: String, size: CGFloat = 10) {
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(.init(pointSize: size, weight: .semibold))
+        toolTip = label
+    }
+
+    @objc private func pressed() { onPress?() }
+    override func mouseEntered(with event: NSEvent) { contentTintColor = Theme.accent }
+    override func mouseExited(with event: NSEvent) { contentTintColor = .secondaryLabelColor }
 }

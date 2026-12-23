@@ -17,17 +17,17 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
     private var error: String?
 
     private static let columns: [(id: String, title: String, width: CGFloat, key: SortKey)] = [
-        ("name", "Name", 340, .name), ("modified", "Date Modified", 150, .modified), ("size", "Size", 84, .size),
-        ("kind", "Kind", 140, .kind), ("added", "Date Added", 150, .added),
+        ("name", "Name", 340, .name), ("modified", "Modified", 140, .modified), ("size", "Size", 84, .size),
+        ("kind", "Kind", 140, .kind), ("added", "Added", 140, .added),
     ]
 
     override func loadView() {
         for spec in Self.columns {
             let column = NSTableColumn(identifier: .init(spec.id))
             column.title = spec.title
+            column.headerCell = HeaderCell(spec.title, alignment: spec.id == "size" ? .right : .left, leading: spec.id == "name" ? Theme.gutter + 43 : 8)
             column.width = spec.width
             column.minWidth = spec.id == "name" ? 160 : 60
-            if spec.id == "size" { column.headerCell.alignment = .right }
             outline.addTableColumn(column)
             if spec.id == "name" { outline.outlineTableColumn = column }
         }
@@ -89,6 +89,8 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
             let row = outline.row(forItem: item)
             if row >= 0 { outline.selectRowIndexes([row], byExtendingSelection: false); outline.scrollRowToVisible(row) }
         }
+        // Reloading drops the selection without telling anyone; don't keep the last folder's preview.
+        if outline.selectedRow < 0 { preview.clear() }
         host?.contentLocationDidChange()
     }
 
@@ -99,12 +101,12 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
             all = try DirectoryListing.load(path)
             if path == directory { error = nil }
         } catch let e as DirectoryReader.ReadError {
-            if path == directory { error = e.isPermissionDenied ? "No permission to read this folder" : "Can’t read this folder" }
+            if path == directory { error = e.isPermissionDenied ? "no permission" : "can’t read this folder" }
         } catch {}
         let now = Date().timeIntervalSince1970
         listings[path] = prefs.sort.sorted(all.filter { prefs.filter.matches($0, browsing: true, now: now) })
         if path == directory {
-            outline.emptyMessage = error ?? (all.isEmpty ? "Nothing here" : listings[path]!.isEmpty ? "Filtered out" : nil)
+            outline.emptyMessage = error ?? (all.isEmpty ? "empty" : listings[path]!.isEmpty ? "filtered out" : nil)
         }
         if watchers[path] == nil {
             watchers[path] = DirectoryWatcher(path: path) { [weak self] in self?.refresh() }
@@ -163,9 +165,9 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
         let sort = Preferences.shared.sort
         for column in outline.tableColumns {
             let key = Self.columns.first { $0.id == column.identifier.rawValue }?.key
-            outline.setIndicatorImage(key == sort.key ? NSImage(named: sort.ascending ? "NSAscendingSortIndicator" : "NSDescendingSortIndicator") : nil, in: column)
+            (column.headerCell as? HeaderCell)?.sortSymbol = key == sort.key ? (sort.ascending ? "↑" : "↓") : nil
         }
-        outline.highlightedTableColumn = outline.tableColumns.first { col in Self.columns.first { $0.id == col.identifier.rawValue }?.key == sort.key }
+        outline.headerView?.needsDisplay = true
     }
 
     @objc private func doubleClicked() {
@@ -203,7 +205,7 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
         }
         let identifier = NSUserInterfaceItemIdentifier("text-" + id)
         let cell = outlineView.makeView(withIdentifier: identifier, owner: nil) as? TextCell
-            ?? TextCell(identifier: identifier, font: id == "kind" ? .systemFont(ofSize: 12) : Theme.monoDigits,
+            ?? TextCell(identifier: identifier, font: Theme.smallFont,
                         alignment: id == "size" ? .right : .left, truncation: .byTruncatingTail)
         let field = cell.label
         switch id {
@@ -303,9 +305,6 @@ final class FileOutlineView: NSOutlineView {
     override func drawBackground(inClipRect clipRect: NSRect) {
         super.drawBackground(inClipRect: clipRect)
         guard numberOfRows == 0, let emptyMessage else { return }
-        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.tertiaryLabelColor]
-        let size = emptyMessage.size(withAttributes: attrs)
-        let visible = enclosingScrollView?.documentVisibleRect ?? bounds
-        emptyMessage.draw(at: NSPoint(x: visible.midX - size.width / 2, y: visible.minY + 40), withAttributes: attrs)
+        drawEmptyMessage(emptyMessage)
     }
 }

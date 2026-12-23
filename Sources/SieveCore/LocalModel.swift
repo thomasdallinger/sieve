@@ -2,7 +2,7 @@ import Foundation
 
 /// Talks to a local Ollama server. Sieve uses a small model only to suggest *other* words a relevant file name
 /// might contain (synonyms, translations, abbreviations); those words then go through the same literal
-/// contains search, so every AI result still visibly matches something.
+/// contains match, so every AI result still visibly matches something.
 public final class LocalModel: @unchecked Sendable {
     public static let defaultModel = "qwen3.5:2b-q4_K_M"
     public static let defaultModelSize = "1.9 GB"
@@ -99,17 +99,17 @@ public final class LocalModel: @unchecked Sendable {
 
     // MARK: Query expansion
 
+    /// One slot per language keeps small models on translations; asked for a flat list they drift into loosely
+    /// related words.
     private static let systemPrompt = """
-    You help a Mac file search. The user typed a search. Reply with JSON {"terms": [...]}: up to 8 OTHER words \
-    that the file name of a relevant file would likely contain. First the direct translations of the typed words (English, German, \
-    Spanish, French), then exact synonyms and common abbreviations. Only words that mean the same thing, not merely related topics. \
-    Each term: lowercase, 2-20 characters, one or two words. Never repeat the typed words or add generic words (file, document, new, copy, final).
+    Translate the search words for file names. Reply with JSON only: {"en": [...], "de": [...], "es": [...], "fr": [...]}. \
+    Per language 1 or 2 words that people really write in file names for exactly this thing. Lowercase. No explanations.
     """
 
-    private static let examples: [(String, [String])] = [
-        ("invoice", ["rechnung", "bill", "receipt", "factura", "facture", "inv"]),
-        ("vertrag", ["contract", "agreement", "vereinbarung", "contrato", "contrat"]),
-        ("screenshot", ["bildschirmfoto", "screen shot", "capture", "screencap", "captura"]),
+    private static let examples: [(String, String)] = [
+        ("invoice", #"{"en": ["invoice", "bill"], "de": ["rechnung"], "es": ["factura"], "fr": ["facture"]}"#),
+        ("mietvertrag", #"{"en": ["lease", "rental agreement"], "de": ["mietvertrag"], "es": ["contrato de alquiler"], "fr": ["bail"]}"#),
+        ("holiday", #"{"en": ["holiday", "vacation"], "de": ["urlaub", "ferien"], "es": ["vacaciones"], "fr": ["vacances"]}"#),
     ]
 
     private static let generic: Set<String> = [
@@ -126,12 +126,12 @@ public final class LocalModel: @unchecked Sendable {
         var messages: [[String: String]] = [["role": "system", "content": Self.systemPrompt]]
         for (q, terms) in Self.examples {
             messages.append(["role": "user", "content": q])
-            messages.append(["role": "assistant", "content": #"{"terms": [\#(terms.map { "\"\($0)\"" }.joined(separator: ", "))]}"#])
+            messages.append(["role": "assistant", "content": terms])
         }
         messages.append(["role": "user", "content": query])
         let body: [String: Any] = [
             "model": model, "stream": false, "think": false, "keep_alive": "30m", "format": "json",
-            "options": ["temperature": 0.1, "num_predict": 120],
+            "options": ["temperature": 0, "num_predict": 110],
             "messages": messages,
         ]
         var request = URLRequest(url: baseURL.appendingPathComponent("api/chat"))
@@ -150,20 +150,19 @@ public final class LocalModel: @unchecked Sendable {
     private func cached(_ key: String) -> [String]? { cacheLock.withLock { cache[key] } }
     private func store(_ key: String, _ terms: [String]) { cacheLock.withLock { cache[key] = terms } }
 
-    /// Small models wrap JSON in code fences or return objects instead of strings; accept all of it.
-    static func parseTerms(_ content: String) -> [String] {
-        if let open = content.firstIndex(of: "{"), let close = content.lastIndex(of: "}"), open < close,
-           let obj = try? JSONSerialization.jsonObject(with: Data(content[open...close].utf8)) as? [String: Any] {
-            let list = (obj["terms"] as? [Any]) ?? obj.values.compactMap { $0 as? [Any] }.first ?? []
-            return list.compactMap { item in
-                if let s = item as? String { return s }
-                if let d = item as? [String: Any] { return d.values.compactMap { $0 as? String }.first }
-                return nil
-            }
+    /// Every quoted string that isn't a key, in order. Small models often break the JSON (a stray brace, a missing
+    /// bracket) while the words in it are fine, so this doesn't insist on a valid document.
+    public static func parseTerms(_ content: String) -> [String] {
+        var out: [String] = []
+        var rest = content[...]
+        while let open = rest.firstIndex(of: "\"") {
+            let start = rest.index(after: open)
+            guard let close = rest[start...].firstIndex(of: "\"") else { break }
+            let after = rest[rest.index(after: close)...]
+            if after.first(where: { !$0.isWhitespace }) != ":" { out.append(String(rest[start..<close])) }
+            rest = after
         }
-        // Fallback: one term per line or comma.
-        return content.components(separatedBy: CharacterSet(charactersIn: "\n,"))
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " -*0123456789.\"'`[]")) }
+        return out
     }
 
     public static func cleanTerms(_ raw: [String], query: String) -> [String] {
@@ -172,9 +171,11 @@ public final class LocalModel: @unchecked Sendable {
         var out: [String] = []
         for term in raw {
             let t = term.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`.")))
-            guard t.count >= 2, t.count <= 24, !generic.contains(t), t.split(separator: " ").count <= 2 else { continue }
+            guard t.count >= 2, t.count <= 28, !generic.contains(t), t.split(separator: " ").count <= 3 else { continue }
             // Skip terms the literal search already covers (they would only repeat literal hits).
             if typed.matches(t) { continue }
+            // "return" for "tax return" is not another word for it, just less of it.
+            if t.split(separator: " ").allSatisfy({ part in typed.displayTokens.contains { $0.lowercased() == part } }) { continue }
             if seen.insert(t).inserted { out.append(t) }
             if out.count == 10 { break }
         }

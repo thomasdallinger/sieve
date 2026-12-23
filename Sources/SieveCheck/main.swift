@@ -33,6 +33,17 @@ if let i = CommandLine.arguments.firstIndex(of: "--expand") {
     exit(0)
 }
 
+// Timing and tuning on the real home folder: swift run -c release sieve-check --describe "video from yesterday" …
+if let i = CommandLine.arguments.firstIndex(of: "--describe") {
+    let index = FileIndex(roots: IndexManager.defaultRoots, exclusions: .standard())
+    if index.load(from: IndexManager.defaultCacheURL) == nil { index.build() }
+    for text in CommandLine.arguments[(i + 1)...] {
+        let matches = time("describe \"\(text)\"") { Description(text).matches(in: index, limit: 5) }
+        for m in matches { print(String(format: "    %.2f  %@  %@", m.score, m.via ?? "", m.entry.path)) }
+    }
+    exit(0)
+}
+
 // MARK: Folding and natural order
 check(TextFold.fold("Résumé.PDF") == Array("resume.pdf".utf8), "fold strips case and accents")
 check(TextFold.fold("ÄÖÜ ß") == TextFold.fold("aou ß"), "fold umlauts")
@@ -65,7 +76,8 @@ func item(_ name: String, dir: Bool = false, size: Int64 = 0, modified: Double =
 }
 let items = [item("b.txt", size: 5, modified: 30), item("Zeta", dir: true, modified: 10), item("a10.txt", size: 50, modified: 20),
              item("a2.txt", size: 1, modified: 40), item(".hidden")]
-var order = SortRule()
+check(SortRule().sorted(items).map(\.name) == ["a2.txt", "b.txt", "a10.txt", "Zeta", ".hidden"], "default: most recent first, folders mixed in")
+var order = SortRule(key: .name, ascending: true, foldersFirst: true)
 check(order.sorted(items).map(\.name) == ["Zeta", ".hidden", "a2.txt", "a10.txt", "b.txt"], "name sort, folders first")
 order.select(.modified)
 check(!order.ascending, "dates default to newest first")
@@ -194,7 +206,89 @@ check(afterCompaction.entries.allSatisfy { SearchQuery("inv").matches($0.name) }
 try? fm.removeItem(atPath: root)
 try? fm.removeItem(at: cacheURL)
 
+// MARK: Descriptions, on names a description could be about
+let library = root + "-library"
+let calendar = Calendar.current
+let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+func put(_ path: String, daysAgo: Double) {
+    let full = library + "/" + path
+    try! fm.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    fm.createFile(atPath: full, contents: Data([1]))
+    try! fm.setAttributes([.modificationDate: noon.addingTimeInterval(-daysAgo * 86400)], ofItemAtPath: full)
+}
+put("Finance/Rechnung 0042.pdf", daysAgo: 10)
+put("Finance/invoice draft.docx", daysAgo: 400)
+put("Finance/Kontoauszug März.pdf", daysAgo: 40)
+put("Trips/Urlaub Kroatien/IMG_0001.HEIC", daysAgo: 200)
+put("Trips/Urlaub Kroatien/packing.txt", daysAgo: 200)
+put("Brand/export/logo.svg", daysAgo: 90)
+put("Brand/logo ideas.txt", daysAgo: 90)
+put("Clips/screen.mp4", daysAgo: 1)
+put("Clips/older.mp4", daysAgo: 30)
+put("Misc/bonanza.txt", daysAgo: 1)
+put("Misc/Lebenslauf.pdf", daysAgo: 300)
+let shelf = FileIndex(roots: [library], exclusions: IndexExclusions(names: [], paths: []))
+shelf.build()
+func found(_ text: String, suggested: [String] = []) -> [String] {
+    var description = Description(text)
+    description.suggested = suggested
+    return description.matches(in: shelf).map(\.entry.name)
+}
+let parsed = Description("the invoice pdf from last month")
+check(parsed.phrase == "invoice" && parsed.kind == .pdf && parsed.after != nil, "description parts: \(parsed)")
+check(Description("das heruntergeladene Video von gestern").kind == .video, "German kind")
+check(Description("folder with the vacation photos").kind == .folder, "a folder of photos is a folder")
+check(Description("tax returns").concepts.map(\.word) == ["tax return"], "known pairs stay together: \(Description("tax returns").concepts)")
+check(found("the invoice pdf from last month").first == "Rechnung 0042.pdf", "translated, right kind and time: \(found("the invoice pdf from last month"))")
+check(found("bank statement").first == "Kontoauszug März.pdf", "two-word synonym: \(found("bank statement"))")
+check(found("photos from the vacation in croatia", suggested: ["kroatien"]) == ["Urlaub Kroatien", "IMG_0001.HEIC"], "the folder, then the files inside a matching folder: \(found("photos from the vacation in croatia", suggested: ["kroatien"]))")
+check(found("logo in the brand export folder").contains("logo.svg"), "folder names count: \(found("logo in the brand export folder"))")
+check(found("video from yesterday") == ["screen.mp4"], "kind and day alone: \(found("video from yesterday"))")
+check(found("audio from yesterday").isEmpty && Set(found("pdf from today")) == ["Rechnung 0042.pdf", "Kontoauszug März.pdf", "Lebenslauf.pdf"], "a wrong date still finds the kind: \(found("pdf from today"))")
+check(!found("receipt").contains("bonanza.txt"), "short synonyms only match whole words: \(found("receipt"))")
+check(found("my cv").first == "Lebenslauf.pdf", "cv finds Lebenslauf: \(found("my cv"))")
+check(found("zzqx").isEmpty, "nothing for nonsense")
+check(found("zzqx blueprint logo").isEmpty, "one word out of three is a coincidence: \(found("zzqx blueprint logo"))")
+check(found("zzqx blueprint", suggested: ["reen", "nanza"]) == ["bonanza.txt"], "short guesses only match whole words: \(found("zzqx blueprint", suggested: ["reen", "nanza"]))")
+try? fm.removeItem(atPath: library)
+
+// MARK: Command bar input
+let known: Set<String> = ["/w/notes.md", "/w/src"]
+func parse(_ text: String) -> CommandInput { CommandInput.parse(text, directory: "/w", home: "/h") { known.contains($0) } }
+check(parse("  ") == .empty && parse("~") == .path("/h") && parse("~/a b") == .path("/h/a b"), "home paths")
+check(parse("..") == .path("/") && parse("../x/./y") == .path("/x/y") && parse("src") == .path("/w/src"), "relative paths")
+check(parse("cd src") == .path("/w/src") && parse("cd") == .path("/h") && parse("cd /nope") == .path("/nope"), "cd")
+check(parse("open notes.md") == .path("/w/notes.md"), "open a file")
+check(parse("open the invoice") == .describe("the invoice"), "open + description")
+check(parse("mkdir Client Work") == .makeFolder("/w/Client Work") && parse("touch 'a b.txt'") == .makeFile("/w/a b.txt"), "mkdir and touch")
+check(parse("the video from yesterday") == .describe("the video from yesterday"), "plain words")
+
+// MARK: Recent list
+var trail = RecentTrail()
+for i in 1...8 { trail.opened("/r/\(i)", now: Double(i)) }
+check(trail.entries.map(\.path) == (1...8).reversed().map { "/r/\($0)" }, "newest on top")
+trail.touched("/r/1", now: 20)
+check(trail.entries.last?.path == "/r/1", "showing an entry doesn't move it")
+trail.opened("/r/9", now: 21)
+check(trail.entries.count == 8 && trail.contains("/r/1") && !trail.contains("/r/2"), "the least recently used one leaves")
+trail.opened("/r/1", now: 22)
+check(trail.entries.first?.path == "/r/1", "opening again moves to the top")
+trail.setPinned("/r/5", true)
+trail.opened("/r/10", now: 23)
+check(trail.entries.prefix(2).map(\.path) == ["/r/5", "/r/10"], "pinned stays above")
+check(trail.neighbor(of: "/r/5", by: -1) == trail.entries.last?.path && trail.neighbor(of: nil, by: 1) == "/r/5", "cycling wraps")
+trail.moved(from: "/r", to: "/s")
+check(trail.contains("/s/5") && !trail.contains("/r/5"), "follows moved folders")
+check(trail.remove("/s/5") == "/s/10", "removing shows the next one")
+trail.setPinned("/s/9", true)
+trail.tidy(startOfToday: 100) { _ in true }
+check(trail.entries.map(\.path) == ["/s/9"], "only pinned entries survive the night")
+trail.tidy(startOfToday: 0) { _ in false }
+check(trail.entries.isEmpty, "missing files leave")
+
 // MARK: Local model term cleanup
+check(LocalModel.parseTerms(#"{"en": ["a b"], "de": ["c"}, {"es": "d", "fr": {"e"}}"#) == ["a b", "c", "d", "e"], "terms from broken JSON")
+check(LocalModel.cleanTerms(["return", "steuer"], query: "tax return") == ["steuer"], "parts of the typed phrase are not suggestions")
 check(LocalModel.cleanTerms(["Rechnung", "invoices", "file", "bill", "bill", "a"], query: "invoice") == ["rechnung", "bill"], "term cleanup")
 
 print(failures == 0 ? "All checks passed." : "\(failures) check(s) failed.")
@@ -220,10 +314,10 @@ if CommandLine.arguments.contains("--bench") {
     for dir in ["/usr/bin", NSHomeDirectory() + "/Downloads", "/Applications", "/tmp/qplay/big"] where FileManager.default.fileExists(atPath: dir) {
         for _ in 0..<2 { time("list \(dir) (\(list.count))") { list = try! DirectoryListing.load(dir) } }
     }
-    time("sort \(list.count) items by name") { _ = SortRule().sorted(list) }
+    time("sort \(list.count) items by name") { _ = SortRule(key: .name, ascending: true).sorted(list) }
     time("filter \(list.count) items") { _ = list.filter { FilterOptions().matches($0, browsing: true) } }
     list = try! DirectoryListing.load("/usr/bin")
-    time("sort \(list.count) items by name") { _ = SortRule().sorted(list) }
+    time("sort \(list.count) items by name") { _ = SortRule(key: .name, ascending: true).sorted(list) }
     time("FileManager list /usr/bin with keys") {
         _ = try! FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: "/usr/bin"),
             includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey])

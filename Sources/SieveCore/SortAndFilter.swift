@@ -41,7 +41,8 @@ public struct SortRule: Codable, Equatable, Sendable {
     public var ascending: Bool
     public var foldersFirst: Bool
 
-    public init(key: SortKey = .name, ascending: Bool = true, foldersFirst: Bool = true) {
+    /// Most recent first, files and folders mixed.
+    public init(key: SortKey = .modified, ascending: Bool = false, foldersFirst: Bool = false) {
         self.key = key
         self.ascending = ascending
         self.foldersFirst = foldersFirst

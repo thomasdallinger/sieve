@@ -15,7 +15,7 @@ final class Preferences: ObservableObject {
     static let shared = Preferences()
     private let defaults = UserDefaults.standard
 
-    @Published var sort: SortRule { didSet { save(sort, "sort") } }
+    @Published var sort: SortRule { didSet { save(sort, Self.sortKey) } }
     /// Separate order for search results, so searching never rewrites how folders are sorted.
     @Published var searchSort: SortRule { didSet { save(searchSort, "searchSort") } }
     @Published var filter: FilterOptions { didSet { save(filter, "filter") } }
@@ -28,8 +28,11 @@ final class Preferences: ObservableObject {
     @Published var excludedNames: [String] { didSet { defaults.set(excludedNames, forKey: "excludedNames") } }
     @Published var columnWidth: Double { didSet { defaults.set(columnWidth, forKey: "columnWidth") } }
 
+    /// Renamed when "most recent first, folders mixed in" became the default, so existing installs get it too.
+    private static let sortKey = "sortRule"
+
     private init() {
-        sort = Self.load("sort") ?? SortRule()
+        sort = Self.load(Self.sortKey) ?? SortRule()
         searchSort = Self.load("searchSort") ?? SortRule(key: .relevance, ascending: true, foldersFirst: false)
         filter = Self.load("filter") ?? FilterOptions()
         viewMode = ViewMode(rawValue: defaults.string(forKey: "viewMode") ?? "") ?? .columns
@@ -42,7 +45,7 @@ final class Preferences: ObservableObject {
             ?? [home, home + "/Desktop", home + "/Documents", home + "/Downloads", "/Applications"]
             .filter { FileManager.default.fileExists(atPath: $0) }
         excludedNames = defaults.stringArray(forKey: "excludedNames") ?? IndexExclusions.defaultNames.sorted()
-        columnWidth = defaults.object(forKey: "columnWidth") as? Double ?? 248
+        columnWidth = defaults.object(forKey: "columnWidth") as? Double ?? 272
     }
 
     var exclusions: IndexExclusions {

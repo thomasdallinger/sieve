@@ -2,8 +2,8 @@ import AppKit
 import SieveCore
 import UniformTypeIdentifiers
 
-/// Icons by type wherever possible (one lookup per extension), per-file only where macOS draws a custom icon:
-/// apps, packages and the special folders. Per-file icons load off the main thread.
+/// Folders and files are drawn as one-colour glyphs by kind; apps, packages and drives keep their own icon, since
+/// that is how people recognise them. Per-file icons load off the main thread.
 final class IconProvider {
     static let shared = IconProvider()
     static let didLoad = Notification.Name("SieveIconDidLoad")
@@ -14,29 +14,38 @@ final class IconProvider {
     private let fullByPath = NSCache<NSString, NSImage>()
     private var pending = Set<String>()
     private let queue = DispatchQueue(label: "sieve.icons", qos: .userInitiated, attributes: .concurrent)
-    private let folder: NSImage
-    private let specialFolders: Set<String>
 
     private init() {
-        folder = Self.rowBitmap(NSWorkspace.shared.icon(for: .folder))
-        let home = NSHomeDirectory()
-        specialFolders = Set(["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public", "Applications",
-                              "Library", "Sites", "Developer"].map { home + "/" + $0 } + [home, "/Applications", "/System",
-                              "/Library", "/Users", "/System/Applications", "/Volumes"])
         byPath.countLimit = 2000
     }
 
-    func icon(for item: FileItem) -> NSImage {
-        if item.isContainer && !specialFolders.contains(item.path) && !item.path.hasPrefix("/Volumes/") { return folder }
-        if item.isContainer || item.isPackage || item.ext == "app" || item.path.hasPrefix("/Volumes/") && item.parentPath == "/Volumes" {
-            return perFile(item)
-        }
-        let key = item.ext
-        if let hit = byType[key] { return hit }
-        let type = key.isEmpty ? UTType.data : UTType(filenameExtension: key) ?? .data
-        let image = Self.rowBitmap(NSWorkspace.shared.icon(for: type))
-        byType[key] = image
-        return image
+    /// Icon for a row. Glyphs are templates: the row tints them (amber folders, grey files, ink on the selection).
+    func icon(for item: FileItem, ink: Bool = false) -> NSImage {
+        if item.parentPath == "/Volumes" || (item.isPackage && !item.isContainer) || item.ext == "app" { return perFile(item) }
+        return Self.glyph(Self.symbol(for: item), ink: ink)
+    }
+
+    static func symbol(for item: FileItem) -> String {
+        if item.isContainer { return "folder.fill" }
+        if item.ext == "app" { return "app.dashed" }
+        // The most specific kind decides: a PDF is also a document, an .svg is also code.
+        for category in [FileCategory.pdf, .image, .video, .audio, .archive, .code, .document] where item.categories.contains(category) { return category.symbol }
+        return "doc"
+    }
+
+    static func symbol(forFileAt path: String) -> String { FileItem.at(path: path).map(symbol(for:)) ?? "doc" }
+
+    private static var glyphs: [String: NSImage] = [:]
+    /// `ink` is the version for amber selections, in fixed ink: AppKit paints templates white on selected rows.
+    static func glyph(_ symbol: String, points: CGFloat = 12, ink: Bool = false) -> NSImage {
+        let key = "\(symbol)/\(points)/\(ink)"
+        if let hit = glyphs[key] { return hit }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: points, weight: .regular)) ?? NSImage()
+        image.isTemplate = !ink
+        let result = ink ? image.withSymbolConfiguration(.init(paletteColors: [Theme.onSelection])) ?? image : image
+        glyphs[key] = result
+        return result
     }
 
     private func perFile(_ item: FileItem) -> NSImage {
@@ -60,7 +69,7 @@ final class IconProvider {
         if let hit = byType[placeholderKey] { return hit }
         let placeholder = Self.rowBitmap(NSWorkspace.shared.icon(for: item.ext == "app" ? .applicationBundle : .package))
         byType[placeholderKey] = placeholder
-        return item.isContainer ? folder : placeholder
+        return placeholder
     }
 
     /// Workspace icons are multi-resolution "icon family" images; handing one to an image view makes AppKit

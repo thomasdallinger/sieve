@@ -45,6 +45,7 @@ enum FileActions {
         NSWorkspace.shared.recycle(items.map(\.url)) { trashed, error in
             if let error { present(error, window) }
             guard !trashed.isEmpty else { return }
+            DispatchQueue.main.async { Recents.shared.tidy() }
             undo?.registerUndo(withTarget: NSWorkspace.shared) { _ in
                 for (original, inTrash) in trashed { try? FileManager.default.moveItem(at: inTrash, to: original) }
             }
@@ -61,7 +62,10 @@ enum FileActions {
         let target = (item.parentPath as NSString).appendingPathComponent(newName)
         do {
             try FileManager.default.moveItem(atPath: item.path, toPath: target)
-            undo?.registerUndo(withTarget: FileManager.default) { fm in try? fm.moveItem(atPath: target, toPath: item.path) }
+            Recents.shared.moved(from: item.path, to: target)
+            undo?.registerUndo(withTarget: FileManager.default) { fm in
+                if (try? fm.moveItem(atPath: target, toPath: item.path)) != nil { Recents.shared.moved(from: target, to: item.path) }
+            }
             undo?.setActionName("Rename")
             return target
         } catch {
@@ -85,12 +89,21 @@ enum FileActions {
         return candidate
     }
 
-    static func newFolder(in directory: String, window: NSWindow?, undo: UndoManager?) -> String? {
-        let path = uniquePath(in: directory, name: "untitled folder")
+    /// Creates an empty folder or file. Without a `path` it gets a free "untitled" name to be typed over; a
+    /// given path (mkdir, touch) is used as it is, along with missing folders above it.
+    static func create(folder: Bool, in directory: String, path wanted: String? = nil, window: NSWindow?, undo: UndoManager?) -> String? {
+        let path = wanted ?? uniquePath(in: directory, name: folder ? "untitled folder" : "untitled.txt")
+        // Asking for something that exists shows it; nothing is ever overwritten.
+        if FileManager.default.fileExists(atPath: path) { return path }
         do {
-            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+            if folder {
+                try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: wanted != nil)
+            } else {
+                try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try Data().write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+            }
             undo?.registerUndo(withTarget: FileManager.default) { _ in undoCreation(path) }
-            undo?.setActionName("New Folder")
+            undo?.setActionName(folder ? "New Folder" : "New File")
             return path
         } catch {
             present(error, window)
@@ -126,10 +139,13 @@ enum FileActions {
             }
             DispatchQueue.main.async {
                 if let firstError { present(firstError, window) }
+                if move { for (src, target) in done_ { Recents.shared.moved(from: src.path, to: target.path) } }
                 if !done_.isEmpty {
                     undo?.registerUndo(withTarget: FileManager.default) { fm in
                         for (src, target) in done_.reversed() {
-                            if move { try? fm.moveItem(at: target, to: src) } else { undoCreation(target.path) }
+                            if move {
+                                if (try? fm.moveItem(at: target, to: src)) != nil { Recents.shared.moved(from: target.path, to: src.path) }
+                            } else { undoCreation(target.path) }
                         }
                     }
                     undo?.setActionName(move ? "Move" : "Copy")

@@ -17,28 +17,29 @@ struct ViewOptionsBar: View {
                 ScrollView(.horizontal, showsIndicators: false) { filters(compact: true) }
             }
             Spacer(minLength: 0)
-            sortControls.padding(.trailing, 12)
+            sortControls.padding(.trailing, Theme.gutter)
         }
-        .frame(height: 40)
+        .frame(maxHeight: .infinity)
+        .font(.system(size: 11, design: .monospaced))
         .tint(Theme.swiftAccent)
     }
 
     private func filters(compact: Bool) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 2) {
             kindChips(compact: compact)
-            Divider().frame(height: 16)
+            Rectangle().fill(Color(nsColor: Theme.cardBorder)).frame(width: 1, height: 14).padding(.horizontal, 4)
             dateMenu
             sizeMenu
             hiddenToggle(compact: compact)
             if prefs.filter.isActive {
-                Button("Clear") { prefs.filter.clear() }
+                Button("clear") { prefs.filter.clear() }
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.swiftAccent)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .help("Remove all filters")
             }
         }
-        .padding(.leading, 12)
+        .padding(.leading, Theme.cardGap)
         .fixedSize()
     }
 
@@ -64,9 +65,11 @@ struct ViewOptionsBar: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Label(prefs.filter.date == .any ? "Modified" : prefs.filter.date.title, systemImage: "calendar")
+            MenuLabel(prefs.filter.date == .any ? "modified" : prefs.filter.date.title.lowercased(), isOn: prefs.filter.date != .any)
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .fixedSize()
         .tint(prefs.filter.date == .any ? Color.secondary : Theme.swiftAccent)
         .help("Filter by modification date")
@@ -79,9 +82,11 @@ struct ViewOptionsBar: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Label(prefs.filter.size == .any ? "Size" : prefs.filter.size.title, systemImage: "scalemass")
+            MenuLabel(prefs.filter.size == .any ? "size" : prefs.filter.size.title, isOn: prefs.filter.size != .any)
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .fixedSize()
         .tint(prefs.filter.size == .any ? Color.secondary : Theme.swiftAccent)
         .help("Filter by file size")
@@ -97,7 +102,7 @@ struct ViewOptionsBar: View {
     private var order: Binding<SortRule> { searching ? $prefs.searchSort : $prefs.sort }
 
     private var sortControls: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 8) {
             Menu {
                 let keys = searching ? [SortKey.relevance] + SortKey.browsingKeys.filter { $0 != .created } : SortKey.browsingKeys
                 ForEach(keys, id: \.self) { key in
@@ -108,11 +113,13 @@ struct ViewOptionsBar: View {
                     }
                 }
                 Divider()
-                Toggle("Folders on Top", isOn: order.foldersFirst)
+                Toggle("Folders Above Files", isOn: order.foldersFirst)
             } label: {
-                Label("Sort: \(order.wrappedValue.key.title)", systemImage: "arrow.up.arrow.down")
+                MenuLabel("sort: \(order.wrappedValue.key.title.lowercased())")
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
             .fixedSize()
             .tint(.primary)
             .help("Choose what to sort by. Picking the current key again reverses it.")
@@ -121,16 +128,39 @@ struct ViewOptionsBar: View {
                 Button {
                     order.wrappedValue.ascending.toggle()
                 } label: {
-                    Text(order.wrappedValue.key.directionLabel(ascending: order.wrappedValue.ascending))
-                        .font(.system(size: 12))
+                    Text(order.wrappedValue.key.directionLabel(ascending: order.wrappedValue.ascending).lowercased())
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
+                        .frame(height: 22)
+                        .background(RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous).fill(Color(nsColor: Theme.hover)))
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Reverse the order")
             }
         }
+    }
+}
+
+/// Label of a pull-down menu: words and a small chevron, on a tint under the pointer.
+private struct MenuLabel: View {
+    let title: String
+    var isOn = false
+    @State private var hovering = false
+
+    init(_ title: String, isOn: Bool = false) { self.title = title; self.isOn = isOn }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title)
+            Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)).opacity(0.6)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .foregroundStyle(isOn ? Color(nsColor: Theme.accentText) : Color.primary.opacity(hovering ? 1 : 0.7))
+        .background(RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous)
+            .fill(isOn ? Color(nsColor: Theme.accentSoft) : Color.primary.opacity(hovering ? 0.09 : 0)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }
 
@@ -145,21 +175,22 @@ private struct Chip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 10, weight: .medium))
-                if showsTitle { Text(title).font(.system(size: 12)) }
+                Image(systemName: symbol).font(.system(size: 10, weight: .medium)).frame(width: 14)
+                if showsTitle { Text(title.lowercased()) }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .foregroundStyle(isOn ? Color.white : Color.primary.opacity(0.8))
+            .padding(.horizontal, showsTitle ? 8 : 6)
+            .frame(height: 22)
+            .foregroundStyle(isOn ? Color(nsColor: Theme.onSelection) : Color.primary.opacity(hovering ? 1 : 0.7))
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isOn ? Theme.swiftAccent : Color.primary.opacity(hovering ? 0.09 : 0.05))
+                RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous)
+                    .fill(isOn ? Color(nsColor: Theme.selection) : Color.primary.opacity(hovering ? 0.09 : 0))
             )
             .contentShape(Rectangle())
         }
         .accessibilityLabel(title)
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: isOn)
+        .animation(Theme.reduceMotion ? nil : .easeOut(duration: 0.12), value: isOn)
+        .animation(Theme.reduceMotion ? nil : .easeOut(duration: 0.1), value: hovering)
     }
 }

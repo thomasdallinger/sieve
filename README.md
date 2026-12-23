@@ -1,48 +1,51 @@
 # Sieve
 
-**A fast, keyboard-first file browser for macOS that finds what you type.**
+**A fast, keyboard-first file browser for macOS: half terminal, half Finder.**
 
 Sieve treats searching as sifting: every name passes through a literal contains filter in milliseconds, and a small
 model running on your own Mac shakes loose the names you didn't think to type. It browses in columns, always shows
-the full file name, and puts sorting and filtering in plain sight.
+the full file name, puts what changed last on top, and has a command bar that takes paths, commands and plain words.
 
 ## Highlights
 
+- **A command bar that understands descriptions.** ⌘L, then type a path (`~/Downloads`), a command (`mkdir Client Work`,
+  `touch notes.md`, `cd ..`) or what you remember: "invoice from last week", "newest screenshot on the desktop". Sieve
+  answers with one *best match* and a few that it *could also be*. Built-in rules answer in milliseconds; the local
+  model adds words when it is available.
 - **Search that matches what you type.** "inv" finds `Rechnung_INVOICE.pdf`, `invoiceService.ts` and `Invoices/`.
   The match is a case- and accent-insensitive *contains* match on the name: no word-prefix rules, and no hits
   from file contents or metadata you can't see. Every match is highlighted. A search over ~900,000 names takes
   2–14 ms.
-- **Related names from a local model.** Once the exact matches are on screen, a small model running locally
-  through [Ollama](https://ollama.com) suggests translations, synonyms and abbreviations. Searching "rechnung"
-  also finds *invoice*, *bill* and *receipt*. Those words go through the same literal filter, so every related
-  result visibly matches something, and the row shows which word it matched. Nothing leaves your Mac.
-- **Full names, always.** Extensions are part of the name and always shown, drawn in a quieter tone. There is no
-  setting to hide them.
-- **Columns by default.** Each folder is a card with its own header showing the folder name and item count.
-  Arrow keys move between cards, Return renames, Space peeks, ⌘↑ goes up a level.
-- **Sorting in plain words.** "Sort: Date Modified · Newest first". Each key starts in the direction people expect
-  (names A→Z, dates newest first, sizes largest first), and choosing it again reverses it. Natural order puts
-  `file2` before `file10`. One rule applies everywhere, with no hidden per-folder settings.
+- **Other words for the same thing.** Searching "rechnung" also finds *invoice*, *bill* and *receipt*. A built-in
+  word list (English, German, Spanish, French) answers at once, and a small model running locally through
+  [Ollama](https://ollama.com) suggests more. Those words go through the same literal filter, and each row shows
+  which word it matched. Nothing leaves your Mac.
+- **Newest first.** Files and folders are sorted together by date modified, so what you just worked on is on top.
+  Any other order is one click away and phrased in words, and one rule applies everywhere. *Folders first* is an option.
+- **Recent instead of tabs.** Folders you open line up in the sidebar. Clicking one doesn't shuffle the list, ⌃Tab
+  steps through it, ⌘W removes an entry, and a pin keeps it. The rest clears overnight.
+- **Full names, always.** Extensions are part of the name and always shown, drawn in a quieter tone.
+- **Columns by default.** Each folder is a pane with its own header showing the folder name and item count.
+  Arrow keys move between panes, Return renames, Space peeks, ⌘↑ goes up a level.
 - **One-click filters.** Kind chips (folders, documents, PDFs, images, video, audio, archives, code, apps;
-  ⌘-click to combine), date and size menus, and a hidden-files toggle sit under the toolbar. They apply to
-  browsing and to search.
+  ⌘-click to combine), date and size menus, and a hidden-files toggle. They apply to browsing and to search.
 - **Instant everywhere.** A live name index of your home folder and Applications loads in about 0.1 s and stays
   current through FSEvents. Folders are read with `getattrlistbulk`, many entries per system call.
 
 Also included:
 - a list view with sortable headers
-- a preview pane (Quick Look plus kind, size, dates, dimensions or page count)
-- a location pill with breadcrumbs (click it or press ⌘L to type a path, with Tab completion)
-- Recent Files
-- search scopes with live counts
-- tabs, drag & drop, and undo for rename, move, copy and trash
+- a preview pane; video and audio wait for you to press play
+- new folders and files from the menu, the column headers or the command bar, ready to be named
+- drag & drop between columns, onto sidebar places and onto breadcrumbs
+- undo for rename, move, copy and trash
+- recently modified files, and search scopes with live counts
 - Copy Path, Open in Terminal, and pinned folders
 
 ## Requirements
 
 - macOS 14 or later, Apple silicon or Intel
 - Swift 5.10 (the Command Line Tools are enough; Xcode is not needed)
-- Optional: [Ollama](https://ollama.com) for related results. Sieve can start it and download the model
+- Optional: [Ollama](https://ollama.com) for more suggestions. Sieve can start it and download the model
   (`qwen3.5:2b-q4_K_M`, 1.9 GB) from the search results or from Settings.
 
 ## Build and run
@@ -78,29 +81,32 @@ If you delete Sieve while the setting is on, run `defaults delete -g NSFileViewe
 | ⌘F | Find by name; ↓ or Return moves into the results, Esc clears |
 | ⌘R | Reveal a search result in its folder |
 | ⌘[ ⌘] ⌘↑ | Back, forward, up one level |
-| ⌘L / ⇧⌘G | Jump to path (Tab completes) |
+| ⌘L / ⌘T / ⇧⌘G | Command bar: path, command or description (Tab completes) |
+| ⌃Tab, ⌃⇧Tab | Next, previous folder in Recent |
+| ⌘W, ⇧⌘W | Remove from Recent, close window |
 | ⌘1 / ⌘2 | Columns / List |
 | ⇧⌘. | Show hidden files |
 | ⌥⌘P | Preview pane |
-| ⇧⌘N, ⌘D, ⌘⌫ | New folder, duplicate, move to Trash (⌘Z undoes) |
+| ⇧⌘N, ⌥⌘N | New folder, new file |
+| ⌘D, ⌘⌫ | Duplicate, move to Trash (⌘Z undoes) |
 | ⌘C, ⌘V, ⌥⌘V | Copy, paste, move here |
 | ⌥⌘C | Copy path |
 | ⌃⌥⌘1…4 | Sort by name, kind, date modified, size |
-| ⇧⌘F, ⇧⌘H, ⇧⌘D, ⇧⌘O, ⌥⌘L, ⇧⌘A | Recent Files, Home, Desktop, Documents, Downloads, Applications |
+| ⇧⌘F, ⇧⌘H, ⇧⌘D, ⇧⌘O, ⌥⌘L, ⇧⌘A | Recently modified, Home, Desktop, Documents, Downloads, Applications |
 | ⌃⌘T | Pin the selected folder to the sidebar |
 
 ## Privacy
 
 - **Local index.** The name index lives in `~/Library/Caches/io.github.thomasdallinger.sieve/` and never leaves
   your Mac.
-- **Local model.** Related results come from a model on your own machine (`127.0.0.1`). Only the text you typed is
+- **Local model.** Suggestions come from a model on your own machine (`127.0.0.1`). Only the text you typed is
   sent to it; no file names or contents are.
 - **No network calls otherwise.** Sieve has no analytics and no update checks.
 
 ## Project layout
 
 ```
-Sources/SieveCore    UI-free engine: directory reader, name index, matching, sort/filter, local model client
+Sources/SieveCore    UI-free engine: directory reader, name index, matching, descriptions, sort/filter, local model client
 Sources/Sieve         the AppKit app (SwiftUI for the options bar and Settings)
 Sources/SieveCheck   checks and benchmarks for SieveCore (`sieve-check`)
 scripts/             app bundling, signing, icon

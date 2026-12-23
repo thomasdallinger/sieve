@@ -62,6 +62,50 @@ enum DebugScenario {
             if let path = Optional((arg as NSString).expandingTildeInPath), let c = controller, c.current === c.columns {
                 c.navigate(to: path); c.current.focusContent()
             }
+        case "recentopen": controller?.sidebar.onSelect?(.recent((arg as NSString).expandingTildeInPath))
+        case "recentdump":
+            for e in Recents.shared.trail.entries { print("  \(e.pinned ? "*" : " ") \(Format.displayPath(e.path))") }
+        case "recentpin": Recents.shared.setPinned(arg, !(Recents.shared.trail.entries.first { $0.path == arg }?.pinned ?? false))
+        case "ask": controller?.commandBar.beginEditing(initial: arg)
+        case "submit": controller?.commandBar.submit()
+        case "askdump":
+            for m in controller?.commandBar.state.matches ?? [] { print(String(format: "  %.2f  %@  %@", m.score, m.via ?? "-", Format.displayPath(m.entry.path))) }
+        case "focuswho":
+            print("  responder \(String(describing: controller?.window?.firstResponder)) key \(controller?.window?.isKeyWindow ?? false) matches \(controller?.commandBar.state.matches.count ?? -1) thinking \(controller?.commandBar.state.thinking ?? false)")
+        case "askshot": shot(controller?.commandBar.suggestionWindow, to: arg)
+        case "hover":
+            // hover <x> <y>: pointer in window coordinates; reports how many rows are lit.
+            let xy = arg.split(separator: " ").compactMap { Double($0) }
+            if xy.count == 2 { HoverTracker.scriptedPointer = NSPoint(x: xy[0], y: xy[1]) }
+            if let c = controller { reportHover(c) }
+        case "scroll":
+            if let c = controller, let clip = tables(in: c.window?.contentView).last(where: { $0 is FileTableView && $0.numberOfRows > 20 })?.enclosingScrollView?.contentView {
+                clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + (Double(arg) ?? 100)))
+                reportHover(c)
+            }
+        case "sidedrop":
+            // Same, but only onto sidebar rows; `sidedrop <folder> pinned` drops between the pinned places.
+            let paths = arg.split(separator: " ").map(String.init)
+            if paths.count == 2, paths[0].hasPrefix("/private/tmp/"), let outline = descendants(of: controller?.sidebar.view).compactMap({ $0 as? NSOutlineView }).first {
+                let info = ScriptedDrag(URL(fileURLWithPath: paths[0]), window: controller?.window)
+                let item: Any? = paths[1] == "pinned" ? outline.item(atRow: 0)
+                    : (0..<outline.numberOfRows).compactMap { outline.item(atRow: $0) as? SidebarViewController.Node }.first { $0.entry.path == paths[1] }
+                let index = paths[1] == "pinned" ? 1 : NSOutlineViewDropOnItemIndex
+                let operation = controller!.sidebar.outlineView(outline, validateDrop: info, proposedItem: item, proposedChildIndex: index)
+                let accepted = !operation.isEmpty && (paths[1] == "pinned" || paths[1].hasPrefix("/private/tmp/"))
+                    && controller!.sidebar.outlineView(outline, acceptDrop: info, item: item, childIndex: index)
+                print("  operation \(operation.rawValue) accepted \(accepted) pinned \(Preferences.shared.favorites.map { ($0 as NSString).lastPathComponent })")
+            }
+        case "drop":
+            // drop <source> <target folder>: goes through the real validate/accept of whatever row shows the target.
+            let paths = arg.split(separator: " ").map(String.init)
+            if paths.count == 2, paths.allSatisfy({ $0.hasPrefix("/private/tmp/") }), let c = controller { drop(paths[0], onto: paths[1], in: c) }
+            else { print("  refused: only /private/tmp paths") }
+        case "playback":
+            for p in descendants(of: controller?.window?.contentView).compactMap({ $0 as? PreviewPane }) { print("  \(p.playbackState)") }
+        case "size":
+            let wh = arg.split(separator: " ").compactMap { Double($0) }
+            if wh.count == 2 { controller?.window?.setContentSize(NSSize(width: wh[0], height: wh[1])) }
         case "key": sendKey(arg, to: controller?.window)
         case "bench":
             let start = CFAbsoluteTimeGetCurrent()
@@ -86,6 +130,36 @@ enum DebugScenario {
         default: print("  unknown command")
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { run(rest) }
+    }
+
+    private static func descendants(of view: NSView?) -> [NSView] { view.map { v in [v] + v.subviews.flatMap { descendants(of: $0) } } ?? [] }
+    private static func tables(in view: NSView?) -> [NSTableView] { descendants(of: view).compactMap { $0 as? NSTableView } }
+
+    private static func reportHover(_ c: BrowserWindowController) {
+        let lit = descendants(of: c.window?.contentView).compactMap { $0 as? HoverRow }.filter(\.hovering)
+        print("  hovered rows: \(lit.count)")
+    }
+
+    private static func drop(_ source: String, onto target: String, in c: BrowserWindowController) {
+        let info = ScriptedDrag(URL(fileURLWithPath: source), window: c.window)
+        for table in tables(in: c.window?.contentView) {
+            for row in 0..<table.numberOfRows {
+                if let outline = table as? NSOutlineView, let item = outline.item(atRow: row) {
+                    let path = (item as? SidebarViewController.Node)?.entry.path ?? (item as? FileItem)?.path
+                    guard path == target else { continue }
+                    let operation = outline.dataSource?.outlineView?(outline, validateDrop: info, proposedItem: item, proposedChildIndex: NSOutlineViewDropOnItemIndex) ?? []
+                    let accepted = !operation.isEmpty && outline.dataSource?.outlineView?(outline, acceptDrop: info, item: item, childIndex: NSOutlineViewDropOnItemIndex) ?? false
+                    print("  \(type(of: outline)) row \(row): operation \(operation.rawValue) accepted \(accepted)")
+                    return
+                } else if let column = table.dataSource as? DirectoryColumn, row < column.items.count, column.items[row].path == target {
+                    let operation = column.tableView(table, validateDrop: info, proposedRow: row, proposedDropOperation: .on)
+                    let accepted = !operation.isEmpty && column.tableView(table, acceptDrop: info, row: row, dropOperation: .on)
+                    print("  column row \(row): operation \(operation.rawValue) accepted \(accepted)")
+                    return
+                }
+            }
+        }
+        print("  no row shows \(target)")
     }
 
     private static func sendKey(_ name: String, to window: NSWindow?) {
@@ -144,5 +218,30 @@ enum DebugScenario {
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         print("  wrote \(path)")
     }
+}
+
+/// A drag of one file, as the table delegates see it.
+private final class ScriptedDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard = NSPasteboard(name: .init("SieveScriptedDrag"))
+    let draggingDestinationWindow: NSWindow?
+    init(_ url: URL, window: NSWindow?) {
+        draggingDestinationWindow = window
+        super.init()
+        draggingPasteboard.clearContents()
+        draggingPasteboard.writeObjects([url as NSURL])
+    }
+    let draggingSourceOperationMask: NSDragOperation = [.copy, .move, .link, .generic]
+    let draggingLocation = NSPoint.zero, draggedImageLocation = NSPoint.zero
+    let draggedImage: NSImage? = nil
+    let draggingSource: Any? = nil
+    let draggingSequenceNumber = 1
+    var draggingFormation = NSDraggingFormation.default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    let springLoadingHighlight = NSSpringLoadingHighlight.none
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }
 #endif

@@ -25,9 +25,16 @@
 - `LocalModel` is the Ollama client. A few-shot prompt asks only for *other* words a file name might contain.
   The output is parsed leniently (small models wrap JSON in code fences), filtered for generic words and words
   the literal query already covers, and cached per query.
+- `Synonyms` is the built-in word list. It answers before the model does, and without it.
+- `Description` turns "invoice from last week" into concepts, kinds, a time span and a place, then ranks index entries
+  against them. The rules always answer first; words from the model only refine the result.
+- `CommandInput` decides whether the command bar holds a path, a command (`cd`, `open`, `ls`, `mkdir`, `touch`) or a
+  description. Nothing is ever passed to a shell.
+- `RecentTrail` holds the rules of the sidebar's Recent section: at most 8 entries, pinned first, a revisit keeps its
+  place, the least recently used leaves, and unpinned entries leave overnight.
 
 **Sieve** is the app. It uses AppKit for everything performance-sensitive (column, list and search tables,
-sidebar, path bar) and SwiftUI for the options bar and Settings. `Preferences` holds the global sort, filter
+sidebar, command bar) and SwiftUI for the options bar and Settings. `Preferences` holds the global sort, filter
 and view options; a browser window observes it through Combine.
 
 ## Checks and benchmarks
@@ -37,6 +44,7 @@ swift build -c release --product sieve-check
 .build/release/sieve-check            # correctness checks on a temporary tree
 .build/release/sieve-check --bench    # also index + search your home folder, list/sort timings
 .build/release/sieve-check --expand rechnung "vacation photos"   # prompt tuning against the local model
+.build/release/sieve-check --describe "invoice from last week"        # what the command bar would answer
 ```
 
 Numbers on an M3 Pro (36 GB), home + /Applications with 907k entries:
@@ -69,16 +77,19 @@ SIEVE_SCENARIO=steps.txt .build/scenario/release/Sieve
 ```
 wait 2
 go ~/Downloads
+ask invoice from last week   # type into the command bar; `submit` presses Return
+askshot /tmp/ask.png         # its suggestion panel
 search invoice
 wait 3
 dump                      # title, status bar, selection, columns, visible rows
 shot /tmp/search.png      # renders the window to PNG
-bench ~/IdeaProjects      # navigate + layout + draw time
+bench ~/Projects      # navigate + layout + draw time
 quit
 ```
 
 Commands are documented in `Sources/Sieve/DebugScenario.swift`. Destructive actions (`action moveToTrash`,
-`paste`, …) only run when everything they touch is under `/tmp`. Quick Look's remote views don't appear in
+`paste`, …) only run when everything they touch is under `/tmp`, and the scripted drags (`drop`, `sidedrop`) under
+`/private/tmp`. Debug runs share the preferences domain `Sieve`, not the installed app's. Quick Look's remote views don't appear in
 in-process snapshots.
 
 `SIEVE_LOG_EVENTS=1` prints every FSEvents batch the index receives.

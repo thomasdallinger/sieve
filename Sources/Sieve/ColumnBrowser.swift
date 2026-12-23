@@ -20,6 +20,7 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
         scrollView.hasHorizontalScroller = true
         scrollView.hasVerticalScroller = false
         scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
         scrollView.horizontalScrollElasticity = .allowed
         scrollView.verticalScrollElasticity = .none
         scrollView.drawsBackground = true
@@ -97,6 +98,11 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
         for c in columns { c.applyOptions() }
     }
 
+    /// Re-reads a folder now instead of waiting for its watcher (something was just created in it).
+    func reload(_ directory: String) {
+        for column in columns where column.path == directory { column.reload() }
+    }
+
     func beginRename(_ path: String) {
         for column in columns where column.path == (path as NSString).deletingLastPathComponent {
             column.beginRename(path)
@@ -117,6 +123,9 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
     func columnSelectionChanged(_ column: DirectoryColumn) {
         guard let index = columns.firstIndex(where: { $0 === column }) else { return }
         // Close everything to the right of this column.
+        // A column or preview that takes an empty place slides in; one that replaces its predecessor just appears,
+        // so walking through a list with the arrow keys stays calm.
+        let hadNeighbor = columns.count > index + 1 || previewVisible
         for c in columns[(index + 1)...] { c.container.removeFromSuperview() }
         columns.removeSubrange((index + 1)...)
         let selection = column.selectedItems
@@ -130,8 +139,11 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
         } else {
             setPreview(nil)
         }
-        layoutColumns(animated: true)
-        scrollToEnd(animated: true)
+        layoutColumns(animated: false)
+        scrollToEnd(animated: !hadNeighbor)
+        if !hadNeighbor {
+            if previewVisible { slideIn(previewCard) } else if columns.count > index + 1 { slideIn(columns[index + 1].container) }
+        }
         host?.contentSelectionDidChange()
         host?.contentLocationDidChange()
     }
@@ -192,23 +204,35 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
     private func layoutColumns(animated: Bool) {
         let height = scrollView.contentSize.height
         var x: CGFloat = Theme.cardGap / 2
-        let animate = animated && !Theme.reduceMotion
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = animate ? Theme.motion : 0
-            ctx.allowsImplicitAnimation = animate
-            for column in columns {
-                let frame = NSRect(x: x, y: 0, width: column.width, height: height)
-                if column.container.frame.height == 0 || !animate { column.container.frame = frame } else { column.container.animator().frame = frame }
-                x += column.width
-            }
-            if previewVisible {
-                let available = scrollView.contentSize.width - x - Theme.cardGap
-                let w = max(previewWidth, available)
-                previewCard.frame = NSRect(x: x + Theme.cardGap / 2, y: 0, width: w - Theme.cardGap / 2, height: height - Theme.cardGap)
-                x += w
-            }
+        for column in columns {
+            column.container.frame = NSRect(x: x, y: 0, width: column.width, height: height)
+            x += column.width
         }
-        strip.frame = NSRect(x: 0, y: 0, width: max(x + Theme.cardGap, scrollView.contentSize.width), height: height)
+        if previewVisible {
+            // The preview fills what is left, ending one gap before the edge like every other pane.
+            let w = max(previewWidth, scrollView.contentSize.width - x - Theme.cardGap * 1.5)
+            previewCard.frame = NSRect(x: x + Theme.cardGap / 2, y: 0, width: w, height: max(0, height - Theme.cardGap))
+            x += w + Theme.cardGap / 2
+        }
+        strip.frame = NSRect(x: 0, y: 0, width: max(x + (previewVisible ? Theme.cardGap : Theme.cardGap / 2), scrollView.contentSize.width), height: height)
+    }
+
+    /// Fades a pane in while it settles the last few points into place.
+    private func slideIn(_ pane: NSView) {
+        guard !Theme.reduceMotion, view.window != nil else { return }
+        pane.wantsLayer = true
+        guard let layer = pane.layer else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        let slide = CABasicAnimation(keyPath: "transform.translation.x")
+        slide.fromValue = -14
+        slide.toValue = 0
+        let group = CAAnimationGroup()
+        group.animations = [fade, slide]
+        group.duration = Theme.motion
+        group.timingFunction = Theme.easeOut
+        layer.add(group, forKey: "slideIn")
     }
 
     private func scrollToEnd(animated: Bool) {
@@ -219,7 +243,7 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
         if animated && !Theme.reduceMotion {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = Theme.motion
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.timingFunction = Theme.easeOut
                 clip.animator().setBoundsOrigin(target)
             }
         } else {
@@ -269,7 +293,11 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
         table.target = self
         table.doubleAction = #selector(doubleClicked)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        header.title = path == "/" ? SidebarViewController.title(for: "/") : FileManager.default.displayName(atPath: path)
+        header.title = SidebarViewController.title(for: path)
+        header.onNew = { [weak self] folder in
+            guard let self else { return }
+            self.owner?.host?.newItem(folder: folder, in: self.path)
+        }
         card.contentView.addSubview(header)
         card.contentView.addSubview(scroll)
         container.addSubview(card)
@@ -289,6 +317,7 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
     @objc private func containerResized() {
         let b = container.bounds
         let gap = Theme.cardGap
+        // The container isn't flipped: the free gap is at the bottom.
         card.frame = NSRect(x: gap / 2, y: gap, width: max(0, b.width - gap), height: max(0, b.height - gap))
         let inner = card.contentView.bounds
         header.frame = NSRect(x: 0, y: inner.height - ColumnHeader.height, width: inner.width, height: ColumnHeader.height)
@@ -308,7 +337,7 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
             error = nil
         } catch let e as DirectoryReader.ReadError {
             all = []
-            error = e.isPermissionDenied ? "No permission to read this folder" : "Can’t read this folder"
+            error = e.isPermissionDenied ? "no permission" : "can’t read this folder"
         } catch {
             all = []
         }
@@ -335,7 +364,7 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
         let selected = preserveSelection ? Set(selectedItems.map(\.path)) : []
         let now = Date().timeIntervalSince1970
         items = prefs.sort.sorted(all.filter { prefs.filter.matches($0, browsing: true, now: now) || forcedVisible.contains($0.path) })
-        table.emptyMessage = error ?? (all.isEmpty ? "Nothing here" : items.isEmpty ? "Filtered out" : nil)
+        table.emptyMessage = error ?? (all.isEmpty ? "empty" : items.isEmpty ? "filtered out" : nil)
         // "12 of 40" only when filters hide something; hidden files you chose not to see don't count.
         let eligible = prefs.filter.showHidden ? all.count : all.reduce(0) { $0 + ($1.isHidden ? 0 : 1) }
         header.detail = items.count >= eligible ? "\(items.count.formatted())" : "\(items.count.formatted()) of \(eligible.formatted())"
@@ -376,7 +405,7 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     private func sizeToFit() {
         let widest = items.prefix(2000).map { Theme.name($0).size().width }.max() ?? 160
-        owner?.resizeColumn(self, to: widest + 64, all: false)
+        owner?.resizeColumn(self, to: widest + 78, all: false)
     }
 
     @objc private func doubleClicked() {
@@ -472,8 +501,11 @@ final class ColumnResizeHandle: NSView {
 
 /// Card header of a column: the folder's name and how many items it shows (or "12 of 40" when filtered).
 final class ColumnHeader: NSView {
-    static let height: CGFloat = 30
+    static let height: CGFloat = 34
+    /// New folder (true) or new file (false) in this column's folder.
+    var onNew: ((Bool) -> Void)?
     private let titleLabel = NSTextField(labelWithString: "")
+    private lazy var add = GlyphButton("plus", "New folder or file here", size: 11) { [weak self] in self?.showNewMenu() }
     private let detailLabel = NSTextField(labelWithString: "")
 
     var title: String {
@@ -490,20 +522,37 @@ final class ColumnHeader: NSView {
         titleLabel.font = Theme.headerFont
         titleLabel.textColor = .labelColor
         titleLabel.lineBreakMode = .byTruncatingMiddle
-        detailLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        detailLabel.font = Theme.smallFont
         detailLabel.textColor = .tertiaryLabelColor
         detailLabel.alignment = .right
         addSubview(titleLabel)
         addSubview(detailLabel)
+        addSubview(add)
     }
+
+    private func showNewMenu() {
+        let menu = NSMenu()
+        for (title, symbol, tag) in [("New Folder", "folder.badge.plus", 1), ("New File", "doc.badge.plus", 0)] {
+            let item = NSMenuItem(title: title, action: #selector(newPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: add.frame.minX, y: add.frame.minY - 4), in: self)
+    }
+
+    @objc private func newPicked(_ sender: NSMenuItem) { onNew?(sender.tag == 1) }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         let dw = min(newSize.width * 0.4, ceil(detailLabel.intrinsicContentSize.width) + 2)
-        detailLabel.frame = NSRect(x: newSize.width - dw - 12, y: (newSize.height - 15) / 2, width: dw, height: 15)
-        titleLabel.frame = NSRect(x: 12, y: (newSize.height - 16) / 2, width: max(0, newSize.width - dw - 32), height: 16)
+        let dh = Theme.lineHeight(Theme.smallFont), th = Theme.lineHeight(Theme.headerFont), edge = Theme.gutter
+        add.frame = NSRect(x: newSize.width - edge - 16, y: (newSize.height - 20) / 2, width: 20, height: 20)
+        detailLabel.frame = NSRect(x: add.frame.minX - dw - 6, y: (newSize.height - dh) / 2, width: dw, height: dh)
+        titleLabel.frame = NSRect(x: edge, y: (newSize.height - th) / 2, width: max(0, detailLabel.frame.minX - edge - 8), height: th)
     }
 
     override func draw(_ dirtyRect: NSRect) {

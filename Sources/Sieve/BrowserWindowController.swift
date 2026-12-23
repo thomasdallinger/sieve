@@ -4,7 +4,7 @@ import Quartz
 import SieveCore
 import SwiftUI
 
-/// One browser window: sidebar, view options bar, the current content (columns, list or search) and the path bar.
+/// One browser window: sidebar, command bar, view options, the current content (columns, list or search), status.
 final class BrowserWindowController: NSWindowController, NSWindowDelegate, BrowserHost, NSToolbarDelegate,
     NSSearchFieldDelegate, NSMenuDelegate, NSMenuItemValidation, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
 
@@ -23,7 +23,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     let list = ListBrowserViewController()
     let search: SearchResultsViewController
     private let contentHost = NSView()
-    let locationBar = LocationBar()
+    let commandBar = CommandBar()
     let statusBar = StatusBar()
     private var optionsBar: NSHostingView<ViewOptionsBar>!
     private(set) var current: BrowserContent
@@ -43,14 +43,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 720),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.minSize = NSSize(width: 720, height: 400)
+        window.minSize = NSSize(width: 760, height: 420)
         window.titlebarSeparatorStyle = .none
+        window.titlebarAppearsTransparent = true
         // The location pill in the toolbar names the folder; no separate window title.
         window.titleVisibility = .hidden
         window.backgroundColor = Theme.canvas
         window.toolbarStyle = .unified
-        window.tabbingMode = .preferred
-        window.tabbingIdentifier = "SieveBrowser"
+        // The sidebar's Recent list does what window tabs did.
+        window.tabbingMode = .disallowed
         // Recomputing the key-view loop for every table row that scrolls in costs more than drawing the row;
         // focus moves are handled explicitly (Tab, arrows, ⌘F).
         window.autorecalculatesKeyViewLoop = false
@@ -64,8 +65,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         search.onSearchTerm = { [weak self] term in self?.setSearchText(term) }
         search.onRevealItem = { [weak self] item in self?.reveal(item) }
         search.onModelAction = { [weak self] in self?.resolveModelProblem() }
+        sidebar.host = self
         sidebar.onSelect = { [weak self] entry in self?.sidebarSelected(entry) }
-        locationBar.onNavigate = { [weak self] path in self?.navigate(to: path) }
+        sidebar.onOpenRecentPage = { [weak self] in self?.showRecents() }
+        sidebar.onRemoveRecent = { [weak self] path in self?.removeRecent(path) }
+        commandBar.host = self
+        commandBar.finder = PathFinder(indexes: indexes, model: model)
+        commandBar.directory = { [weak self] in self?.current.targetDirectory ?? NSHomeDirectory() }
+        commandBar.onNavigate = { [weak self] path in self?.navigate(to: path); self?.current.focusContent() }
+        commandBar.onCancel = { [weak self] in self?.current.focusContent() }
+        commandBar.onCreate = { [weak self] path, folder in self?.create(path, folder: folder) }
         NotificationCenter.default.addObserver(self, selector: #selector(indexDidChange), name: IndexManager.didChange, object: nil)
         indexDidChange()
         observePreferences()
@@ -83,7 +92,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     private func buildLayout() {
         let split = NSSplitViewController()
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-        sidebarItem.minimumThickness = 170
+        sidebarItem.minimumThickness = 200
         sidebarItem.maximumThickness = 320
         sidebarItem.canCollapse = true
         let content = NSViewController()
@@ -98,7 +107,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
             optionsBar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
             optionsBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             optionsBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            optionsBar.heightAnchor.constraint(equalToConstant: 38),
+            optionsBar.heightAnchor.constraint(equalToConstant: 40),
             contentHost.topAnchor.constraint(equalTo: optionsBar.bottomAnchor),
             contentHost.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             contentHost.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -106,7 +115,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
             statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            statusBar.heightAnchor.constraint(equalToConstant: 24),
+            statusBar.heightAnchor.constraint(equalToConstant: 26),
         ])
         let contentItem = NSSplitViewItem(viewController: content)
         contentItem.minimumThickness = 420
@@ -120,6 +129,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
 
     private func setContent(_ content: BrowserContent) {
         guard content !== current || contentHost.subviews.isEmpty else { return }
+        if !contentHost.subviews.isEmpty, !Theme.reduceMotion {
+            contentHost.wantsLayer = true
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.14
+            fade.timingFunction = Theme.easeOut
+            contentHost.layer?.add(fade, forKey: "content")
+        }
         contentHost.subviews.forEach { $0.removeFromSuperview() }
         current = content
         let v = content.view
@@ -160,7 +177,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         static let location = NSToolbarItem.Identifier("location")
         static let viewMode = NSToolbarItem.Identifier("viewMode")
         static let preview = NSToolbarItem.Identifier("preview")
-        static let newFolder = NSToolbarItem.Identifier("newFolder")
+        static let newItem = NSToolbarItem.Identifier("newItem")
         static let search = NSToolbarItem.Identifier("search")
     }
 
@@ -174,7 +191,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.toggleSidebar, .sidebarTrackingSeparator, ToolbarID.navigation, ToolbarID.location, .flexibleSpace,
-         ToolbarID.viewMode, ToolbarID.preview, ToolbarID.newFolder, ToolbarID.search]
+         ToolbarID.newItem, ToolbarID.viewMode, ToolbarID.preview, ToolbarID.search]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
@@ -186,9 +203,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         switch id {
         case ToolbarID.location:
             let item = NSToolbarItem(itemIdentifier: id)
-            item.view = locationBar
-            item.label = "Location"
-            item.visibilityPriority = .high
+            item.view = commandBar
+            item.label = "Command Bar"
+            // In a narrow window the buttons move into the overflow menu first.
+            item.visibilityPriority = .user
             return item
         case ToolbarID.navigation:
             let group = NSToolbarItemGroup(itemIdentifier: id, images: [symbol("chevron.left", "Back"), symbol("chevron.right", "Forward")],
@@ -202,6 +220,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
                                            selectionMode: .selectOne, labels: ViewMode.allCases.map(\.title), target: self,
                                            action: #selector(viewModeClicked(_:)))
             group.label = "View"
+            group.visibilityPriority = .low
             group.toolTip = "Columns (⌘1) or List (⌘2)"
             group.selectedIndex = ViewMode.allCases.firstIndex(of: Preferences.shared.viewMode) ?? 0
             return group
@@ -209,25 +228,37 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
             let item = NSToolbarItem(itemIdentifier: id)
             item.image = symbol("sidebar.right", "Preview")
             item.label = "Preview"
+            item.visibilityPriority = .low
             item.toolTip = "Show or hide the preview pane in list and search (⌥⌘P)"
             item.target = self
             item.action = #selector(togglePreview(_:))
             return item
-        case ToolbarID.newFolder:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.image = symbol("folder.badge.plus", "New Folder")
-            item.label = "New Folder"
-            item.toolTip = "New Folder (⇧⌘N)"
-            item.target = self
-            item.action = #selector(newFolder(_:))
+        case ToolbarID.newItem:
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.image = symbol("plus", "New")
+            item.label = "New"
+            item.visibilityPriority = .low
+            item.toolTip = "New folder (⇧⌘N) or file (⌥⌘N)"
+            item.showsIndicator = false
+            let menu = NSMenu()
+            for (title, name, action, mods) in [("New Folder", "folder.badge.plus", #selector(newFolder(_:)), NSEvent.ModifierFlags([.command, .shift])),
+                                                ("New File", "doc.badge.plus", #selector(newFile(_:)), NSEvent.ModifierFlags([.command, .option]))] {
+                let entry = NSMenuItem(title: title, action: action, keyEquivalent: "n")
+                entry.keyEquivalentModifierMask = mods
+                entry.target = self
+                entry.image = symbol(name, title)
+                menu.addItem(entry)
+            }
+            item.menu = menu
             return item
         case ToolbarID.search:
             let item = NSSearchToolbarItem(itemIdentifier: id)
             item.searchField.delegate = self
             item.searchField.sendsSearchStringImmediately = true
             item.searchField.sendsWholeSearchString = false
-            item.searchField.placeholderString = "Find by name"
-            item.preferredWidthForSearchField = 280
+            item.searchField.placeholderString = "find by name"
+            item.searchField.font = Theme.nameFont
+            item.preferredWidthForSearchField = 230
             searchField = item.searchField
             return item
         default:
@@ -300,9 +331,73 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
 
     private func sidebarSelected(_ entry: SidebarViewController.Entry) {
         switch entry {
-        case .recents: showRecents()
         case .folder(let path): navigate(to: path, root: path)
+        case .recent(let path): showRecent(path)
         }
+    }
+
+    // MARK: Recent
+
+    /// The Recent entry that is on screen.
+    private var activeRecent: String? {
+        guard !isSearching, let path = shownPath, Recents.shared.trail.contains(path) else { return nil }
+        return path
+    }
+
+    /// Shows an entry of the Recent list; it keeps its place there.
+    private func showRecent(_ path: String) {
+        guard FileManager.default.fileExists(atPath: path) else { Recents.shared.tidy(); return }
+        Recents.shared.touched(path)
+        settled = path
+        navigate(to: path)
+    }
+
+    /// Takes an entry out of the list. If it was on screen, the next one shows (none left: home).
+    private func removeRecent(_ path: String) {
+        let wasActive = activeRecent == path
+        settling?.cancel()
+        let next = Recents.shared.remove(path)
+        guard wasActive else { return }
+        if let next { showRecent(next) } else { settled = nil; navigate(to: NSHomeDirectory(), root: NSHomeDirectory()) }
+        current.focusContent()
+    }
+
+    /// ⌘W: takes what is on screen out of Recent, like closing its tab. With nothing of it showing, closes the window.
+    @objc func closeRecent(_ sender: Any?) {
+        if isSearching { endSearch(restore: true) } else if let path = activeRecent { removeRecent(path) } else { window?.performClose(sender) }
+    }
+
+    @objc func showNextRecent(_ sender: Any?) { cycleRecent(1) }
+    @objc func showPreviousRecent(_ sender: Any?) { cycleRecent(-1) }
+    private func cycleRecent(_ delta: Int) {
+        guard let path = Recents.shared.trail.neighbor(of: activeRecent, by: delta) else { return }
+        showRecent(path)
+        current.focusContent()
+    }
+
+    /// The file or folder on screen: the single selected item, else the folder.
+    private var shownPath: String? {
+        let selection = current.selectedItems
+        return selection.count == 1 ? selection[0].path : selection.isEmpty ? currentFolder : nil
+    }
+
+    private var settling: DispatchWorkItem?
+    /// What was last put into Recent, or shown from it.
+    private var settled: String?
+
+    /// What stays on screen for a moment counts as opened; rows passed with the arrow keys don't.
+    private func settle() {
+        guard !isSearching, let path = shownPath else { settling?.cancel(); return }
+        guard path != settled else { settling?.cancel(); return }
+        settling?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isSearching, self.shownPath == path, FileManager.default.fileExists(atPath: path) else { return }
+            self.settled = path
+            Recents.shared.opened(path)
+            self.updateChrome()
+        }
+        settling = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
     /// The folder you are in: the deepest open column, or the list's folder.
@@ -443,23 +538,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     private func refreshChrome() {
         let folder = isSearching && !showingRecents ? search.folder : currentFolder
         let title: String
-        if showingRecents { title = "Recent Files" }
+        if showingRecents { title = "Recently Modified" }
         else if isSearching { title = "Searching “\(search.query.raw)”" }
-        else { title = folder == "/" ? SidebarViewController.title(for: "/") : FileManager.default.displayName(atPath: folder) }
+        else { title = SidebarViewController.title(for: folder) }
         window?.title = title
         window?.representedURL = isSearching ? nil : URL(fileURLWithPath: folder)
         if let window, !isSearching { window.standardWindowButton(.documentIconButton)?.image = IconProvider.shared.icon(forPath: folder) }
-        searchField?.placeholderString = "Find by name in \(FileManager.default.displayName(atPath: folder))"
+        searchField?.placeholderString = "find in \(SidebarViewController.title(for: folder))"
         let selection = current.selectedItems
         let shownPath = selection.count == 1 ? selection[0].path : (isSearching ? folder : (columns.selectedPath.flatMap { _ in selection.first?.path } ?? folder))
-        locationBar.show(path: shownPath)
+        commandBar.show(path: shownPath)
         statusBar.show(status: statusText(folder: folder, selection: selection))
         if !isSearching && !showingRecents {
-            sidebar.highlight(Preferences.shared.favorites.contains(location.root) || location.root.hasPrefix("/Volumes/") || location.root == "/"
-                              ? .folder(location.root) : nil)
+            if let recent = activeRecent { sidebar.highlight(.recent(recent)) } else {
+                sidebar.highlight(Preferences.shared.favorites.contains(location.root) || location.root.hasPrefix("/Volumes/") || location.root == "/"
+                                  ? .folder(location.root) : nil)
+            }
         } else if showingRecents {
-            sidebar.highlight(.recents)
+            sidebar.highlight(nil)
         }
+        settle()
         updateToolbarState()
     }
 
@@ -471,7 +569,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
             parts.append("\(selection.count.formatted()) selected" + (bytes > 0 ? " (\(Format.size(bytes)))" : ""))
         }
         if Preferences.shared.filter.isActive { parts.append("filtered") }
-        if let free = Self.freeSpace(at: folder) { parts.append("\(Format.size(free)) available") }
+        if let free = Self.freeSpace(at: folder) { parts.append("\(Format.size(free)) free") }
         return parts.joined(separator: "  ·  ")
     }
 
@@ -508,6 +606,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         let folders = items.filter(\.isContainer)
         let files = items.filter { !$0.isContainer }
         FileActions.open(files)
+        files.forEach { Recents.shared.opened($0.path) }
         if let folder = folders.first, files.isEmpty {
             if isSearching || showingRecents { reveal(folder) } else if current === list { navigate(to: folder.path) }
         }
@@ -544,6 +643,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         }
         if items.isEmpty {
             add("New Folder", #selector(newFolder(_:)), "n", [.command, .shift])
+            add("New File", #selector(newFile(_:)), "n", [.command, .option])
             add("Paste", #selector(paste(_:)), "v")
             menu.addItem(.separator())
             add("Open in Terminal", #selector(openInTerminal(_:)))
@@ -571,6 +671,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         if items.count == 1 { add("Rename", #selector(renameSelection(_:))) }
         add("Duplicate", #selector(duplicate(_:)), "d")
         add("Move to Trash", #selector(moveToTrash(_:)), "\u{8}")
+        menu.addItem(.separator())
+        add("New Folder", #selector(newFolder(_:)), "n", [.command, .shift])
+        add("New File", #selector(newFile(_:)), "n", [.command, .option])
         menu.addItem(.separator())
         add(items.count == 1 ? "Copy “\(items[0].name)”" : "Copy \(items.count) Items", #selector(copy(_:)), "c")
         add(items.count == 1 ? "Copy Path" : "Copy Paths", #selector(copyPath(_:)), "c", [.command, .option])
@@ -654,12 +757,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         sidebar.addFavorites(current.selectedItems.filter(\.isContainer).map(\.path))
     }
 
-    @objc func newFolder(_ sender: Any?) {
+    @objc func newFolder(_ sender: Any?) { newItem(folder: true) }
+    @objc func newFile(_ sender: Any?) { newItem(folder: false) }
+
+    private func newItem(folder: Bool) {
         if isSearching { endSearch(restore: false) }
-        let directory = current.targetDirectory
-        guard let path = FileActions.newFolder(in: directory, window: window, undo: undoManager) else { return }
+        newItem(folder: folder, in: current.targetDirectory)
+    }
+
+    func newItem(folder: Bool, in directory: String) {
+        guard let path = FileActions.create(folder: folder, in: directory, window: window, undo: undoManager) else { return }
         // The folder watcher reloads shortly; rename once the row exists.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in self?.current.beginRename(path) }
+    }
+
+    /// `mkdir` and `touch` from the command bar: creates the path and shows it.
+    private func create(_ path: String, folder: Bool) {
+        let directory = (path as NSString).deletingLastPathComponent
+        guard let created = FileActions.create(folder: folder, in: directory, path: path, window: window, undo: undoManager) else {
+            current.focusContent()
+            return
+        }
+        columns.reload(directory)
+        navigate(to: created)
+        current.focusContent()
     }
 
     @objc func duplicate(_ sender: Any?) {
@@ -704,7 +825,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     @objc func goRecents(_ sender: Any?) { showRecents() }
     private func go(_ path: String) { navigate(to: path, root: path); current.focusContent() }
 
-    @objc func goToPath(_ sender: Any?) { locationBar.beginEditing() }
+    @objc func goToPath(_ sender: Any?) { commandBar.beginEditing() }
 
     @objc private func indexDidChange() {
         let main = indexes().main
@@ -724,15 +845,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     @objc func sortBy(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let key = SortKey(rawValue: raw) else { return }
         if isSearching { Preferences.shared.searchSort.select(key) } else { Preferences.shared.sort.select(key) }
-    }
-
-    @objc override func newWindowForTab(_ sender: Any?) {
-        guard let window else { return }
-        let controller = (NSApp.delegate as? AppDelegate)?.makeWindowController(start: currentFolder)
-        if let tab = controller?.window {
-            window.addTabbedWindow(tab, ordered: .above)
-            tab.makeKeyAndOrderFront(nil)
-        }
     }
 
     // MARK: Quick Look panel
@@ -768,10 +880,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     // MARK: Window
 
     func windowDidBecomeKey(_ notification: Notification) {
+        Recents.shared.tidy()
         if window?.firstResponder === window { current.focusContent() }
     }
 
     func windowWillClose(_ notification: Notification) {
+        settling?.cancel()
         (NSApp.delegate as? AppDelegate)?.windowClosed(self)
     }
 }

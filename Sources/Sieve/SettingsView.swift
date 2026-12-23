@@ -18,7 +18,7 @@ struct SettingsView: View {
         Form {
             Section("Browsing") {
                 Toggle("Show hidden files", isOn: $prefs.filter.showHidden)
-                Toggle("Folders on top", isOn: $prefs.sort.foldersFirst)
+                Toggle("Folders above files", isOn: $prefs.sort.foldersFirst)
                 Picker("Default view", selection: $prefs.viewMode) {
                     ForEach(ViewMode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
@@ -68,9 +68,9 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Related results (local AI)") {
-                Toggle("Suggest related names with a local model", isOn: $prefs.aiEnabled)
-                Text("After the exact matches appear, a small model running on this Mac through Ollama suggests synonyms, translations and abbreviations, which are searched the same literal way. Nothing leaves your computer.")
+            Section("Local AI") {
+                Toggle("Understand other words with a local model", isOn: $prefs.aiEnabled)
+                Text("A small model running on this Mac through Ollama adds translations and synonyms to searches and to descriptions typed in the command bar. Common words work without it. Only the words you type are sent to the model, and nothing leaves your computer.")
                     .font(.footnote).foregroundStyle(.secondary)
                 HStack {
                     TextField("Model", text: $modelText)
@@ -81,8 +81,9 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .fontDesign(.monospaced)
         .tint(Theme.swiftAccent)
-        .frame(width: 520)
+        .frame(width: 580)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             excludedText = prefs.excludedNames.joined(separator: ", ")

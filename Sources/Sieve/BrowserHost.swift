@@ -12,6 +12,8 @@ protocol BrowserHost: AnyObject {
     func trash(_ items: [FileItem])
     func makeContextMenu() -> NSMenu
     func renameItem(_ item: FileItem, to newName: String) -> String?
+    /// Creates a folder or an empty file in `directory` and starts naming it.
+    func newItem(folder: Bool, in directory: String)
 }
 
 /// The views a window can show in its content area.
@@ -26,20 +28,26 @@ protocol BrowserContent: NSViewController {
     func beginRename(_ path: String)
 }
 
-/// Pastes and drops into folders, shared by all tables.
+/// Drops into folders, shared by all tables, the sidebar and the breadcrumbs.
 enum DropSupport {
+    static func urls(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
     static func validate(_ info: NSDraggingInfo, directory: String?) -> NSDragOperation {
         guard let directory else { return [] }
-        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        let urls = urls(info)
         if urls.isEmpty || urls.contains(where: { directory == $0.path || directory.hasPrefix($0.path + "/") }) { return [] }
-        return FileActions.dragOperation(info, to: directory)
+        let operation = FileActions.dragOperation(info, to: directory)
+        // Moving things to where they already are does nothing; don't offer it.
+        if operation == .move, urls.allSatisfy({ ($0.path as NSString).deletingLastPathComponent == directory }) { return [] }
+        return operation
     }
 
     static func accept(_ info: NSDraggingInfo, directory: String, host: BrowserHost?) -> Bool {
-        let op = validate(info, directory: directory)
-        guard !op.isEmpty else { return false }
-        let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        FileActions.transfer(urls, into: directory, move: op == .move, window: host?.window, undo: host?.undoManager)
+        let operation = validate(info, directory: directory)
+        guard !operation.isEmpty else { return false }
+        FileActions.transfer(urls(info), into: directory, move: operation == .move, window: host?.window, undo: host?.undoManager)
         return true
     }
 }

@@ -16,8 +16,8 @@ enum AIState: Equatable {
     case off, idle, thinking, done, unavailable(LocalModel.Status)
 }
 
-/// Search results: what literally contains the query comes first and appears in milliseconds; names the
-/// local model suggests follow in their own section once it has answered.
+/// Search results in two answers: "best match", the names that fit what was typed most closely, and "could also
+/// be", names that say the same in other words. Everything else that contains the text follows below.
 final class SearchResultsViewController: NSViewController, BrowserContent, NSTableViewDataSource, NSTableViewDelegate, FileTableKeyHandler {
     weak var host: BrowserHost?
     /// Called when the user clicks a suggested term or a scope; the window updates the search field.
@@ -50,8 +50,10 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
     private var rows: [Row] = []
 
     enum Row {
-        case literalHeader, relatedHeader, recentsHeader, hit(SearchHit)
+        case bestHeader, relatedHeader, restHeader, recentsHeader, hit(SearchHit)
     }
+    /// How many exact matches count as "best" before the other sections get their turn.
+    private static let bestCount = 8
     private var showingRecents = false
 
     init(indexes: @escaping () -> IndexManager, model: LocalModel) {
@@ -63,12 +65,12 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        for (id, title, width) in [("name", "Name", 300.0), ("where", "Where", 200.0), ("modified", "Date Modified", 120.0), ("size", "Size", 72.0)] {
+        for (id, title, width) in [("name", "Name", 300.0), ("where", "Where", 200.0), ("modified", "Modified", 130.0), ("size", "Size", 72.0)] {
             let column = NSTableColumn(identifier: .init(id))
             column.title = title
+            column.headerCell = HeaderCell(title, alignment: id == "size" ? .right : .left, leading: id == "name" ? Theme.gutter + 26 : 8)
             column.width = width
             column.minWidth = 60
-            if id == "size" { column.headerCell.alignment = .right }
             table.addTableColumn(column)
         }
         styleFileTable(table, rowHeight: Theme.searchRowHeight)
@@ -92,7 +94,7 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
             scopeBar.topAnchor.constraint(equalTo: left.topAnchor),
             scopeBar.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             scopeBar.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            scopeBar.heightAnchor.constraint(equalToConstant: 38),
+            scopeBar.heightAnchor.constraint(equalToConstant: 40),
             scroll.topAnchor.constraint(equalTo: scopeBar.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: left.trailingAnchor),
@@ -174,13 +176,14 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
                 self.scopeBar.update(folder: folder, scope: scope, counts: counts, seconds: seconds, building: manager.main.isBuilding)
                 if !keepAI || textChanged { self.related = []; self.terms = [] }
                 self.rebuildRows()
+                // Other words from the built-in list show right away, the model's follow when it has answered.
+                self.searchRelated()
                 if keepAI && !textChanged {
-                    // Same text (scope, filter or index change): reuse the model's answer, keep waiting for it, or
+                    // Same text (scope, filter or index change): keep the model's answer, keep waiting for it, or
                     // leave a failure on screen. Only a text the model was never asked about starts a request.
-                    if !self.terms.isEmpty { self.searchRelated(gen: gen) }
-                    else if self.aiAskedFor != self.query.raw { self.startAI(gen: gen) }
+                    if self.aiAskedFor != self.query.raw { self.startAI() }
                 } else {
-                    self.startAI(gen: gen)
+                    self.startAI()
                 }
             }
         }
@@ -251,23 +254,24 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
         }
     }
 
-    private func startAI(gen: Int) {
+    private func startAI() {
         aiTask?.cancel()
         guard Preferences.shared.aiEnabled else { setAI(.off); return }
-        guard query.raw.trimmingCharacters(in: .whitespaces).count >= 3 else { setAI(.idle); return }
+        let text = query.raw, phrase = Description(text).phrase
+        guard phrase.count >= 3 else { setAI(.idle); return }
         setAI(.thinking)
-        let text = query.raw
         aiAskedFor = text
         aiTask = Task { [weak self, model] in
-            // Wait for a pause in typing; the literal results are already on screen.
+            // Wait for a pause in typing; the exact results are already on screen.
             try? await Task.sleep(nanoseconds: 280_000_000)
             if Task.isCancelled { return }
             do {
-                let terms = try await model.expand(text)
+                let terms = try await model.expand(phrase)
                 await MainActor.run {
                     guard let self, self.query.raw == text else { return }
                     self.terms = terms
-                    self.searchRelated(gen: self.generation)
+                    self.aiState = .done
+                    self.searchRelated()
                 }
             } catch {
                 // A newer query replaced this one; that is not a failure worth showing.
@@ -281,32 +285,26 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
         }
     }
 
-    private func searchRelated(gen: Int) {
-        let terms = self.terms, scope = self.scope, folder = self.folder, queryText = query.raw
+    /// Names that say the same thing in other words, or that fit the text read as a description.
+    private func searchRelated() {
+        let scope = self.scope, folder = self.folder, text = query.raw, terms = self.terms, gen = generation
         let filter = Preferences.shared.filter
         let manager = indexes()
-        let literalIDs = Set(literal.map(\.item.path))
-        guard !terms.isEmpty else { setAI(.done); return }
+        let literalPaths = Set(literal.map(\.item.path))
+        var description = Description(text)
+        description.suggested = terms
+        // One or two letters match everything; there is no other word for them.
+        guard text.trimmingCharacters(in: .whitespaces).count >= 3 else { related = []; rebuildRows(); return }
         queue.async { [weak self] in
             let target = Self.target(scope, folder: folder, manager: manager)
-            // Keyed by path: each term is its own search, and ids may change between them.
-            var best: [String: SearchHit] = [:]
-            for (rank, term) in terms.enumerated() {
-                let outcome = target.index.search(SearchQuery(term), options: .init(scopePath: target.scopePath, filter: filter, limit: 80))
-                // A term matching thousands of names ("pic") says little; keep only its best few.
-                let keep = outcome.total > 800 ? 10 : 80
-                for hit in Self.hits(outcome, via: term).prefix(keep) where !literalIDs.contains(hit.item.path) {
-                    let score = hit.score - Int32(rank * 12)
-                    if best[hit.item.path].map({ $0.score < score }) ?? true {
-                        best[hit.item.path] = SearchHit(item: hit.item, score: score, via: term)
-                    }
-                }
-            }
-            let hits = Array(best.values.sorted { $0.score != $1.score ? $0.score > $1.score : $0.item.path < $1.item.path }.prefix(300))
+            let now = Date().timeIntervalSince1970
+            let hits = description.matches(in: target.index, scopePath: target.scopePath, filter: filter, limit: 120)
+                .filter { !literalPaths.contains($0.entry.path) }
+                .map { SearchHit(item: Self.item(for: $0.entry), score: Int32($0.score * 1000), via: $0.via) }
+                .filter { filter.matches($0.item, browsing: false, now: now) }
             DispatchQueue.main.async {
-                guard let self, self.generation == gen || self.terms == terms && self.query.raw == queryText else { return }
+                guard let self, self.generation == gen, self.terms == terms else { return }
                 self.related = hits
-                self.aiState = .done
                 self.rebuildRows()
             }
         }
@@ -338,12 +336,21 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
             rows.append(.recentsHeader)
             rows += (sort.key == .relevance ? literal : ordered(literal)).map { .hit($0) }
         } else if !query.isEmpty {
-            rows.append(.literalHeader)
-            rows += ordered(literal).map { .hit($0) }
+            // Nothing contains the text itself: the strongest other name is the best match.
+            let best = literal.isEmpty ? Array(related.prefix(1)) : Array(literal.prefix(Self.bestCount))
+            let rest = Array(literal.dropFirst(Self.bestCount))
+            let others = literal.isEmpty ? Array(related.dropFirst()) : related
+            rows.append(.bestHeader)
+            rows += ordered(best).map { .hit($0) }
             rows.append(.relatedHeader)
-            rows += ordered(related).map { .hit($0) }
+            // With more exact matches waiting below, only the strongest suggestions come before them.
+            rows += ordered(rest.isEmpty ? others : Array(others.prefix(Self.bestCount))).map { .hit($0) }
+            if !rest.isEmpty {
+                rows.append(.restHeader)
+                rows += ordered(rest).map { .hit($0) }
+            }
         }
-        table.emptyMessage = query.isEmpty && !showingRecents ? "Type to search names" : nil
+        table.emptyMessage = query.isEmpty && !showingRecents ? "type to search names" : nil
         table.reloadData()
         let restore = IndexSet(rows.indices.filter { if case .hit(let h) = rows[$0] { return selected.contains(h.item.path) }; return false })
         if !restore.isEmpty { table.selectRowIndexes(restore, byExtendingSelection: false) } else { preview.clear() }
@@ -364,8 +371,8 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         switch rows[row] {
         case .hit: return Theme.searchRowHeight
-        case .literalHeader, .recentsHeader: return 30
-        case .relatedHeader: return terms.isEmpty ? 34 : 58
+        case .bestHeader, .recentsHeader, .restHeader: return 34
+        case .relatedHeader: return terms.isEmpty ? 34 : 62
         }
     }
 
@@ -376,58 +383,62 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         switch rows[row] {
-        case .literalHeader:
+        case .bestHeader:
             let header = SectionHeader()
-            let shown = literal.count < literalTotal ? " · showing \(literal.count.formatted())" : ""
-            let title = "Name contains “\(query.raw.trimmingCharacters(in: .whitespaces))”"
+            let found = literalTotal == 0 ? "no name contains “\(query.raw.trimmingCharacters(in: .whitespaces))”"
+                : Format.count(literalTotal, "name contains", "names contain") + " “\(query.raw.trimmingCharacters(in: .whitespaces))”"
             if literalTotal == 0, let wider = widerScope {
                 // Nothing here: offer the next wider scope instead of a dead end.
-                header.configure(title: title, detail: "No matches in “\((folder as NSString).lastPathComponent)”",
-                                 button: wider == .home ? "Search Home" : "Search Everywhere") { [weak self] in
+                header.configure(title: "best match", detail: found, button: wider == .home ? "search home" : "search everywhere") { [weak self] in
                     guard let self else { return }
                     self.scope = wider
                     self.run(self.query.raw, folder: self.folder)
                 }
             } else {
-                header.configure(title: title, detail: literalTotal == 0 ? "No matches" : Format.count(literalTotal, "match", "matches") + shown)
+                header.configure(title: "best match", detail: found)
             }
+            return header
+        case .restHeader:
+            let header = SectionHeader()
+            let more = literalTotal - Self.bestCount
+            let shown = literal.count < literalTotal ? ", showing \(literal.count - Self.bestCount)" : ""
+            header.configure(title: "more names", detail: "\(more.formatted()) more contain the text\(shown)")
             return header
         case .recentsHeader:
             let header = SectionHeader()
-            header.symbol = "clock"
-            header.configure(title: "Recently modified in Home", detail: literal.isEmpty ? "Nothing yet — the index is still building" : Format.count(literal.count, "file"))
+            header.configure(title: "recently modified in ~", detail: literal.isEmpty ? "nothing yet, the index is still building" : Format.count(literal.count, "file"))
             return header
         case .relatedHeader:
             let header = SectionHeader()
-            header.symbol = "sparkles"
+            let title = "could also be"
+            let nothing = related.isEmpty ? "nothing in other words" : "the same in other words"
             switch aiState {
             case .off:
-                header.configure(title: "Related", detail: "Suggestions from the local model are off", button: "Turn On") { [weak self] in
+                header.configure(title: title, detail: nothing + ", local AI is off", button: "turn on") { [weak self] in
                     Preferences.shared.aiEnabled = true
-                    self?.startAI(gen: self?.generation ?? 0)
+                    self?.startAI()
                 }
             case .idle:
-                header.configure(title: "Related", detail: "Type at least 3 characters for suggestions")
+                header.configure(title: title, detail: related.isEmpty ? "type at least 3 letters" : nothing)
             case .thinking:
-                header.configure(title: "Related", detail: "Asking \(Preferences.shared.modelName) for similar names…", spinning: true)
+                header.configure(title: title, detail: "asking \(modelTitle) for other words…", spinning: true)
             case .done:
-                let detail = related.isEmpty ? "Nothing else found" : Format.count(related.count, "result")
-                let modelName = Preferences.shared.modelName.split(separator: ":").first.map(String.init) ?? ""
-                header.configure(title: "Related", detail: "\(detail) · names suggested by \(modelName), running on this Mac")
+                header.configure(title: title, detail: nothing)
                 header.setTerms(terms) { [weak self] term in self?.onSearchTerm?(term) }
             case .unavailable(let status):
                 switch status {
                 case .serverNotRunning:
-                    header.configure(title: "Related", detail: "Ollama isn’t running", button: "Start Ollama") { [weak self] in self?.onModelAction?() }
+                    header.configure(title: title, detail: "Ollama isn’t running", button: "start Ollama") { [weak self] in self?.onModelAction?() }
                 case .modelMissing:
-                    header.configure(title: "Related", detail: "Model \(Preferences.shared.modelName) isn’t downloaded yet",
-                                     button: "Download (\(LocalModel.defaultModelSize))") { [weak self] in self?.onModelAction?() }
+                    let size = Preferences.shared.modelName == LocalModel.defaultModel ? " (\(LocalModel.defaultModelSize))" : ""
+                    header.configure(title: title, detail: "\(Preferences.shared.modelName) isn’t downloaded yet",
+                                     button: "download" + size) { [weak self] in self?.onModelAction?() }
                 case .downloading(let p):
-                    header.configure(title: "Related", detail: "Downloading model… \(Int(p * 100))%", spinning: true)
+                    header.configure(title: title, detail: "downloading the model, \(Int(p * 100))%", spinning: true)
                 default:
-                    header.configure(title: "Related", detail: "The local model didn’t answer", button: "Retry") { [weak self] in
+                    header.configure(title: title, detail: "the local model didn’t answer", button: "retry") { [weak self] in
                         self?.aiAskedFor = nil
-                        self?.startAI(gen: self?.generation ?? 0)
+                        self?.startAI()
                     }
                 }
             }
@@ -446,7 +457,7 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
             }
             let identifier = NSUserInterfaceItemIdentifier("text-" + id)
             let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? TextCell
-                ?? TextCell(identifier: identifier, font: id == "where" ? .systemFont(ofSize: 12) : Theme.monoDigits,
+                ?? TextCell(identifier: identifier, font: Theme.smallFont,
                             alignment: id == "size" ? .right : .left, truncation: id == "where" ? .byTruncatingHead : .byTruncatingTail)
             let field = cell.label
             switch id {
@@ -458,6 +469,8 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
             return cell
         }
     }
+
+    private var modelTitle: String { Preferences.shared.modelName.split(separator: ":").first.map(String.init) ?? "" }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         let selection = selectedItems.compactMap { FileItem.at(path: $0.path) }
@@ -517,7 +530,7 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
     func refreshModelState(_ status: LocalModel.Status) {
         if case .downloading = status { aiTask?.cancel(); setAI(.unavailable(status)); return }
         aiAskedFor = nil
-        if status == .ready { startAI(gen: generation) } else { setAI(.unavailable(status)) }
+        if status == .ready { startAI() } else { setAI(.unavailable(status)) }
     }
 
     // MARK: Keys
@@ -534,45 +547,31 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
 
 /// Group row: section title with detail text, an optional action button, spinner and clickable term chips.
 final class SectionHeader: NSTableCellView {
-    var symbol: String? {
-        didSet {
-            icon.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold)) }
-            icon.isHidden = symbol == nil
-        }
-    }
     private let title = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let spinner = NSProgressIndicator()
-    private let icon = NSImageView()
-    private let button = NSButton(title: "", target: nil, action: nil)
+    private lazy var button = PillButton(title: "", target: self, action: #selector(buttonPressed))
     private let chips = NSStackView()
     private var action: (() -> Void)?
     private var termAction: ((String) -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        title.font = .systemFont(ofSize: 12, weight: .semibold)
+        title.font = Theme.headerFont
+        title.textColor = Theme.accentText
         title.setContentCompressionResistancePriority(.defaultHigh + 1, for: .horizontal)
-        detail.font = .systemFont(ofSize: 11)
+        detail.font = Theme.smallFont
         detail.textColor = .secondaryLabelColor
         detail.lineBreakMode = .byTruncatingTail
         detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         spinner.style = .spinning
         spinner.controlSize = .small
-        icon.contentTintColor = Theme.accent
-        icon.isHidden = true
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = .systemFont(ofSize: 11)
-        button.target = self
-        button.action = #selector(buttonPressed)
         chips.orientation = .horizontal
         chips.spacing = 6
-        let top = NSStackView(views: [icon, title, detail, spinner, button])
+        let top = NSStackView(views: [title, detail, spinner, button])
         top.orientation = .horizontal
         top.alignment = .centerY
-        top.spacing = 8
-        top.setCustomSpacing(5, after: icon)
+        top.spacing = 10
         top.detachesHiddenViews = true
         let column = NSStackView(views: [top, chips])
         column.orientation = .vertical
@@ -582,10 +581,10 @@ final class SectionHeader: NSTableCellView {
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
         NSLayoutConstraint.activate([
-            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            column.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.gutter),
+            column.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Theme.gutter),
             column.centerYAnchor.constraint(equalTo: centerYAnchor),
-            top.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+            top.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -Theme.gutter),
         ])
     }
 
@@ -606,10 +605,7 @@ final class SectionHeader: NSTableCellView {
         termAction = action
         chips.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for term in terms {
-            let chip = NSButton(title: term, target: self, action: #selector(chipPressed(_:)))
-            chip.bezelStyle = .recessed
-            chip.controlSize = .small
-            chip.font = .systemFont(ofSize: 11)
+            let chip = PillButton(title: term, target: self, action: #selector(chipPressed(_:)))
             chip.toolTip = "Search for “\(term)”"
             chips.addArrangedSubview(chip)
         }
@@ -631,13 +627,13 @@ final class ScopeBar: NSView {
         super.init(frame: frame)
         pills.orientation = .horizontal
         pills.spacing = 6
-        timing.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        timing.font = Theme.mono(10.5)
         timing.textColor = .tertiaryLabelColor
         for v in [pills, timing] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            pills.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            pills.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.cardGap),
             pills.centerYAnchor.constraint(equalTo: centerYAnchor),
-            timing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            timing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Theme.gutter),
             timing.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -652,9 +648,9 @@ final class ScopeBar: NSView {
         for (i, s) in scopes.enumerated() {
             let name: String
             switch s {
-            case .folder: name = "In “\((folder as NSString).lastPathComponent)”"
-            case .home: name = "Home"
-            case .everywhere: name = "Everywhere"
+            case .folder: name = (folder as NSString).lastPathComponent
+            case .home: name = "~"
+            case .everywhere: name = "everywhere"
             }
             let count = s == .folder && folder == home ? counts[.home] : counts[s]
             let pill = PillButton(title: "\(name)  \(count?.formatted() ?? "–")", target: self, action: #selector(changed(_:)))
@@ -663,7 +659,7 @@ final class ScopeBar: NSView {
             pills.addArrangedSubview(pill)
         }
         let ms = seconds * 1000
-        timing.stringValue = (building ? "Indexing… · " : "") + (ms < 10 ? String(format: "%.1f ms", ms) : String(format: "%.0f ms", ms))
+        timing.stringValue = (building ? "indexing… · " : "") + (ms < 10 ? String(format: "%.1f ms", ms) : String(format: "%.0f ms", ms))
     }
 
     @objc private func changed(_ sender: NSButton) {
