@@ -73,6 +73,29 @@ enum DebugScenario {
         case "focuswho":
             print("  responder \(String(describing: controller?.window?.firstResponder)) key \(controller?.window?.isKeyWindow ?? false) matches \(controller?.commandBar.state.matches.count ?? -1) thinking \(controller?.commandBar.state.thinking ?? false)")
         case "askshot": shot(controller?.commandBar.suggestionWindow, to: arg)
+        case "viewoptions": controller?.showViewOptions(nil)
+        case "viewshot": shot(controller?.viewCardWindow, to: arg)
+        case "click":
+            // click <x> <y>: a real mouse click in window coordinates, through hit testing.
+            let xy = arg.split(separator: " ").compactMap { Double($0) }
+            if xy.count == 2, let window = controller?.window {
+                func event(_ type: NSEvent.EventType) -> NSEvent? {
+                    NSEvent.mouseEvent(with: type, location: NSPoint(x: xy[0], y: xy[1]), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+                }
+                if let down = event(.leftMouseDown), let up = event(.leftMouseUp) { NSApp.postEvent(up, atStart: false); NSApp.sendEvent(down) }
+            }
+        case "sidebar": controller?.toggleSidebarFromScript()
+        case "geometry":
+            // Where panes start and end inside the window, to check that nothing is cut or misaligned.
+            if let c = controller {
+                func x(_ v: NSView) -> String { let r = v.convert(v.bounds, to: nil); return String(format: "%.1f…%.1f", r.minX, r.maxX) }
+                print("  window \(c.window?.frame.width ?? 0) content \(x(c.current.view)) top bar \(x(c.topBar)) y \(c.topBar.convert(c.topBar.bounds, to: nil).midY)")
+                for (name, v) in [("back", c.topBar.back), ("filter", c.topBar.filter), ("view", c.topBar.view), ("find", c.topBar.find)] as [(String, NSView)] where !v.isHidden { print("  \(name) \(x(v))") }
+                print("  card open \(c.viewCardWindow != nil) filter active \(Preferences.shared.filter.isActive)")
+                print("  fitting \(c.topBar.fittingSize) frame \(c.topBar.frame) visible \(c.window?.toolbar?.visibleItems?.map(\.itemIdentifier.rawValue) ?? [])")
+                for column in c.columns.columns { print("  \(SidebarViewController.title(for: column.path)): \(x(column.container))") }
+            }
         case "hover":
             // hover <x> <y>: pointer in window coordinates; reports how many rows are lit.
             let xy = arg.split(separator: " ").compactMap { Double($0) }

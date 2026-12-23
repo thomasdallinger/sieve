@@ -1,7 +1,7 @@
 import AppKit
 import SieveCore
 
-/// The prompt in the toolbar. At rest it shows where you are, as clickable breadcrumbs you can also drop files on.
+/// The prompt in the top bar. At rest it shows where you are, as clickable breadcrumbs you can also drop files on.
 /// Clicked (or ⌘L), it takes a path with Tab completion, `cd`, `mkdir` and `touch`, or a description in plain
 /// words ("the invoice pdf from last month") that the finder turns into places.
 final class CommandBar: NSView, NSTextFieldDelegate {
@@ -16,7 +16,6 @@ final class CommandBar: NSView, NSTextFieldDelegate {
     private let prompt = NSTextField(labelWithString: "❯")
     private let crumbs = NSStackView()
     private let field = NSTextField()
-    private let key = NSTextField(labelWithString: "⌘L")
     private var path = NSHomeDirectory()
     private lazy var suggestions = SuggestionPanel { [weak self] match in self?.go(to: match.entry.path) }
     private(set) var state = PathFinder.State()
@@ -31,12 +30,9 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         wantsLayer = true
         layer?.cornerRadius = 6
         layer?.cornerCurve = .continuous
-        layer?.borderWidth = 1
         toolTip = "Type a path, a command or what you are looking for (⌘L)"
         prompt.font = Theme.mono(13, .bold)
         prompt.textColor = Theme.accent
-        key.font = Theme.mono(10)
-        key.textColor = .tertiaryLabelColor
         crumbs.orientation = .horizontal
         crumbs.spacing = 0
         crumbs.setHuggingPriority(.defaultLow, for: .horizontal)
@@ -50,24 +46,21 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         field.focusRingType = .none
         field.cell?.isScrollable = true
         field.cell?.wraps = false
-        for v in [prompt, crumbs, field, key] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [prompt, crumbs, field] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
             prompt.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
             prompt.centerYAnchor.constraint(equalTo: centerYAnchor),
             crumbs.leadingAnchor.constraint(equalTo: prompt.trailingAnchor, constant: 6),
             crumbs.centerYAnchor.constraint(equalTo: centerYAnchor),
-            crumbs.trailingAnchor.constraint(lessThanOrEqualTo: key.leadingAnchor, constant: -8),
+            crumbs.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
             field.leadingAnchor.constraint(equalTo: prompt.trailingAnchor, constant: 6),
             field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             field.centerYAnchor.constraint(equalTo: centerYAnchor),
-            key.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            key.centerYAnchor.constraint(equalTo: centerYAnchor),
-            widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
             heightAnchor.constraint(equalToConstant: 28),
         ])
-        let preferred = widthAnchor.constraint(equalToConstant: 560)
-        preferred.priority = .defaultLow
-        preferred.isActive = true
+        setContentHuggingPriority(.init(1), for: .horizontal)
+        setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
         updateColors()
     }
 
@@ -80,42 +73,72 @@ final class CommandBar: NSView, NSTextFieldDelegate {
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = Theme.card.cgColor
-            layer?.borderColor = (editing ? Theme.accent : Theme.cardBorder).cgColor
+            layer?.backgroundColor = (editing || hovering ? Theme.hover : .clear).cgColor
         }
     }
+
+    private var hovering = false { didSet { updateColors() } }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
 
     // MARK: Breadcrumbs
 
     func show(path: String) {
         guard path != self.path || crumbs.arrangedSubviews.isEmpty else { return }
         self.path = path
-        crumbs.arrangedSubviews.forEach { $0.removeFromSuperview() }
         // Paths inside home start at ~; everything else at the disk.
-        var parts: [String] = []
+        parts = []
         var p = path
         while true {
             parts.insert(p, at: 0)
             if p == "/" || p == NSHomeDirectory() { break }
             p = (p as NSString).deletingLastPathComponent
         }
-        // Deep paths keep the first crumb and the last three; the middle collapses into "…" (click to type).
-        let hidden = parts.count > 5
-        if hidden { parts = [parts[0]] + parts.suffix(3) }
-        func separator(_ text: String) {
+        shownCount = nil
+        fitCrumbs()
+    }
+
+    private var parts: [String] = []
+    private var shownCount: Int?
+
+    override func layout() {
+        super.layout()
+        fitCrumbs()
+    }
+
+    /// Shows as many folders as there is room for, counted from the end; the others collapse into "…".
+    private func fitCrumbs() {
+        guard !parts.isEmpty else { return }
+        let letter = ("m" as NSString).size(withAttributes: [.font: Theme.nameFont]).width
+        let room = Int((max(120, bounds.width) - 40) / letter)
+        var count = 0, letters = 0
+        for part in parts.reversed() {
+            let needed = SidebarViewController.title(for: part).count + 1
+            if count > 0, letters + needed + (count + 1 < parts.count ? 2 : 0) > room { break }
+            letters += needed
+            count += 1
+        }
+        // A lone "/" in front of everything takes no room worth hiding it for.
+        if count == parts.count - 1, parts[0] == "/" { count = parts.count }
+        guard count != shownCount else { return }
+        shownCount = count
+        crumbs.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let hidden = parts.count - count, visible = parts.suffix(count)
+        func label(_ text: String) {
             let label = NSTextField(labelWithString: text)
             label.font = Theme.nameFont
             label.textColor = .tertiaryLabelColor
             crumbs.addArrangedSubview(label)
         }
-        for (i, crumbPath) in parts.enumerated() {
-            let last = i == parts.count - 1
+        if hidden > 0 { label("…/") }
+        for (i, part) in visible.enumerated() {
             // "/" is its own separator.
-            if i > 0, !(i == 1 && parts[0] == "/" && !hidden) { separator(i == 1 && hidden ? (parts[0] == "/" ? "…/" : "/…/") : "/") }
-            let crumb = Crumb(path: crumbPath, isLast: last, host: { [weak self] in self?.host })
+            if i > 0, !(i == 1 && hidden == 0 && parts[0] == "/") { label("/") }
+            let last = i == visible.count - 1
+            let crumb = Crumb(path: part, isLast: last, host: { [weak self] in self?.host })
             crumb.target = self
             crumb.action = #selector(crumbClicked(_:))
-            crumb.setContentCompressionResistancePriority(last ? .defaultHigh : .defaultLow - Float(parts.count - i), for: .horizontal)
+            crumb.setContentCompressionResistancePriority(last ? .defaultLow : .defaultHigh, for: .horizontal)
             crumbs.addArrangedSubview(crumb)
         }
     }
@@ -135,7 +158,6 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         }
         editing = true
         crumbs.isHidden = true
-        key.isHidden = true
         field.isHidden = false
         field.stringValue = initial ?? (Format.displayPath(path) + (path == "/" ? "" : "/"))
         window?.makeFirstResponder(field)
@@ -154,7 +176,6 @@ final class CommandBar: NSView, NSTextFieldDelegate {
         suggestions.close()
         field.isHidden = true
         crumbs.isHidden = false
-        key.isHidden = false
         updateColors()
     }
 
@@ -457,7 +478,7 @@ private final class SuggestionList: NSView {
             let item = FileItem(path: entry.path, name: entry.name, type: entry.isDirectory ? .directory : .file, isContainer: isFolder,
                                 isPackage: entry.isPackage, isHidden: false, size: entry.size, created: 0, modified: entry.modified, added: 0)
             let glyph = IconProvider.glyph(IconProvider.symbol(for: item), points: 13)
-                .withSymbolConfiguration(.init(paletteColors: [on ? Theme.onSelection : isFolder ? Theme.accent : .secondaryLabelColor]))
+                .withSymbolConfiguration(.init(paletteColors: [on ? Theme.onSelection : isFolder ? Theme.folder : .secondaryLabelColor]))
             if let glyph {
                 let s = glyph.size
                 glyph.draw(in: NSRect(x: edge + 10 - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height),
@@ -482,58 +503,53 @@ private final class SuggestionList: NSView {
     }
 }
 
-/// Bottom strip: what the current folder or search shows, and how the index is doing.
+/// Bottom strip: what the current folder or search shows, and the free space. The index only speaks up while it is
+/// being built; how many names it holds is in Settings.
 final class StatusBar: NSView {
     let status = NSTextField(labelWithString: "")
-    private let index = NSTextField(labelWithString: "")
-    private let dot = NSView()
-    private var building = false
+    private let right = NSTextField(labelWithString: "")
+    private var free = "", indexing: String?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        for label in [status, index] {
+        for label in [status, right] {
             label.font = Theme.mono(10.5)
-            label.textColor = .secondaryLabelColor
             label.lineBreakMode = .byTruncatingTail
             label.translatesAutoresizingMaskIntoConstraints = false
             addSubview(label)
         }
+        status.textColor = .secondaryLabelColor
+        right.textColor = .tertiaryLabelColor
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        index.alignment = .right
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 1.5
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(dot)
         NSLayoutConstraint.activate([
             status.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.gutter),
             status.centerYAnchor.constraint(equalTo: centerYAnchor),
-            status.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -16),
-            index.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Theme.gutter),
-            index.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dot.trailingAnchor.constraint(equalTo: index.leadingAnchor, constant: -7),
-            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 6),
-            dot.heightAnchor.constraint(equalToConstant: 6),
+            status.trailingAnchor.constraint(lessThanOrEqualTo: right.leadingAnchor, constant: -16),
+            right.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Theme.gutter),
+            right.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        colorDot()
+    override func draw(_ dirtyRect: NSRect) {
+        Theme.cardBorder.setFill()
+        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
     }
 
-    private func colorDot() {
-        effectiveAppearance.performAsCurrentDrawingAppearance { dot.layer?.backgroundColor = (building ? Theme.accent : Theme.live).cgColor }
+    func show(status text: String, free: String) {
+        status.stringValue = text
+        self.free = free
+        update()
     }
 
-    func show(status text: String) { status.stringValue = text }
-
-    /// "live · 907,785 names" in green, or amber while the first walk is running.
     func showIndex(names: Int, building: Bool) {
-        self.building = building
-        index.stringValue = "\(building ? "indexing" : "live") · \(names.formatted()) names"
-        colorDot()
+        indexing = building ? "indexing · \(names.formatted()) names" : nil
+        update()
+    }
+
+    private func update() {
+        right.stringValue = indexing ?? free
+        right.textColor = indexing == nil ? .tertiaryLabelColor : Theme.accentText
     }
 }

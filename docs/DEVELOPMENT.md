@@ -34,7 +34,7 @@
   place, the least recently used leaves, and unpinned entries leave overnight.
 
 **Sieve** is the app. It uses AppKit for everything performance-sensitive (column, list and search tables,
-sidebar, command bar) and SwiftUI for the options bar and Settings. `Preferences` holds the global sort, filter
+sidebar, top bar) and SwiftUI for the view options card and Settings. `Preferences` holds the global sort, filter
 and view options; a browser window observes it through Combine.
 
 ## Checks and benchmarks

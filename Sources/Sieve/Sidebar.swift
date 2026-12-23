@@ -2,7 +2,7 @@ import AppKit
 import SieveCore
 
 /// Sidebar: Pinned folders, Recent (what you opened today, in place of window tabs) and mounted Drives.
-/// Files dropped on a place move there; folders dropped between the pinned ones are pinned.
+/// Plain words; the prompt marks where you are. Files dropped on a place move there; folders dropped between the pinned ones are pinned.
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     enum Entry: Equatable {
         case folder(String)
@@ -93,7 +93,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         let old = recent.nodes.map(\.entry.path), new = entries.map(\.path)
         let changes = new.difference(from: old)
         let animation: NSTableView.AnimationOptions = Theme.reduceMotion ? [] : [.effectFade, .slideDown]
-        let emptyBefore = old.isEmpty, emptyAfter = new.isEmpty
         suppressSelection = true
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = Theme.reduceMotion ? 0 : Theme.motion
@@ -115,10 +114,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         for node in recent.nodes {
             let row = outline.row(forItem: node)
             if row >= 0, let cell = outline.view(atColumn: 0, row: row, makeIfNecessary: false) as? SidebarCell { cell.isPinned = node.pinned }
-        }
-        if emptyBefore != emptyAfter {
-            outline.reloadItem(recent)
-            outline.noteHeightOfRows(withIndexesChanged: [outline.row(forItem: recent)])
         }
         suppressSelection = false
         if let selected { highlight(selected) }
@@ -156,9 +151,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         if let section = item as? Section {
-            let header = SidebarHeader(section.title, hint: section === recent && recent.nodes.isEmpty ? "what you open today lines up here" : nil)
+            let header = SidebarHeader(section.title)
             if section === recent {
-                header.addButton(GlyphButton("arrow.up.right", "Recently modified files (⇧⌘F)") { [weak self] in self?.onOpenRecentPage?() })
+                header.addButton(TextButton("all", "Recently modified files (⇧⌘F)") { [weak self] in self?.onOpenRecentPage?() })
             }
             return header
         }
@@ -167,10 +162,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         let path = node.entry.path
         cell.isRecent = if case .recent = node.entry { true } else { false }
         cell.isPinned = node.pinned
-        cell.label.stringValue = Self.title(for: path)
+        cell.name = Self.title(for: path)
+        cell.isFolder = cell.isRecent && Self.isFolder(path)
         cell.toolTip = Format.displayPath(path)
-        cell.icon.image = IconProvider.glyph(cell.isRecent && !Self.isFolder(path) ? IconProvider.symbol(forFileAt: path) : Self.symbol(for: path))
-        cell.onPin = { [weak node] in if let node { Recents.shared.setPinned(path, !node.pinned) } }
         cell.onRemove = { [weak self] in self?.onRemoveRecent?(path) }
         cell.isSelected = outlineView.row(forItem: item) == outlineView.selectedRow
         return cell
@@ -184,30 +178,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         return (path as NSString).lastPathComponent
     }
 
-    static func symbol(for path: String) -> String {
-        let home = NSHomeDirectory()
-        switch path {
-        case home: return "house"
-        case home + "/Desktop": return "menubar.dock.rectangle"
-        case home + "/Documents": return "doc"
-        case home + "/Downloads": return "arrow.down.circle"
-        case home + "/Pictures": return "photo"
-        case home + "/Movies": return "film"
-        case home + "/Music": return "music.note"
-        case "/Applications": return "square.grid.2x2"
-        case "/": return "internaldrive"
-        default: return path.hasPrefix("/Volumes/") ? "externaldrive" : "folder"
-        }
-    }
-
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         item is Section ? SidebarHeaderRowView() : SidebarRowView()
     }
 
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
-        guard let section = item as? Section else { return 28 }
-        if section === recent && recent.nodes.isEmpty { return 72 }
-        return section === pinned ? 28 : 38
+        guard let section = item as? Section else { return 26 }
+        return section === pinned ? 30 : 46
     }
 
     private func refreshSelectionColors() {
@@ -315,85 +292,86 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 }
 
-/// Section label, with an optional button at the end and a hint for an empty section.
+/// Section label, with an optional button at the end.
 private final class SidebarHeader: NSTableCellView {
     private let label = NSTextField(labelWithString: "")
-    private let hint = NSTextField(wrappingLabelWithString: "")
     private var button: NSButton?
 
-    init(_ title: String, hint text: String?) {
+    init(_ title: String) {
         super.init(frame: .zero)
-        label.attributedStringValue = NSAttributedString(string: title, attributes: [
-            .font: Theme.mono(10.5, .medium), .kern: 0.4, .foregroundColor: NSColor.tertiaryLabelColor,
-        ])
-        hint.stringValue = text ?? ""
-        hint.font = Theme.smallFont
-        hint.textColor = .tertiaryLabelColor
-        hint.isHidden = text == nil
+        label.stringValue = title
+        label.font = Theme.smallFont
+        label.textColor = .tertiaryLabelColor
         addSubview(label)
-        addSubview(hint)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func addButton(_ button: NSButton) { self.button = button; addSubview(button) }
+    func addButton(_ button: TextButton) {
+        button.tone = .tertiaryLabelColor
+        button.font = Theme.smallFont
+        self.button = button
+        addSubview(button)
+    }
 
     override func layout() {
         super.layout()
-        let base: CGFloat = hint.isHidden ? 6 : 38
-        label.frame = NSRect(x: 18, y: base, width: bounds.width - 52, height: 15)
-        button?.frame = NSRect(x: bounds.width - 32, y: base - 2, width: 20, height: 20)
-        hint.frame = NSRect(x: 18, y: 2, width: bounds.width - 32, height: 32)
+        let line = Theme.lineHeight(Theme.smallFont)
+        label.frame = NSRect(x: SidebarCell.textX - 2, y: 6, width: max(0, bounds.width - 80), height: line)
+        if let button {
+            let w = button.intrinsicContentSize.width
+            button.frame = NSRect(x: bounds.width - w - 9, y: 6 + line / 2 - 12, width: w, height: 24)
+        }
     }
 }
 
-/// One place: glyph and name. Recent rows show pin and remove buttons under the pointer.
+/// One place: its name, with ❯ in front when you are there. In Recent, folders end in "/", "*" marks what is kept
+/// and "×" shows under the pointer.
 final class SidebarCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("SidebarCell")
-    let icon = NSImageView()
-    let label = NSTextField(labelWithString: "")
-    var onPin: (() -> Void)?
+    static let textX: CGFloat = 32
+    private let mark = NSTextField(labelWithString: "❯")
+    private let label = NSTextField(labelWithString: "")
+    var name = "" { didSet { updateLook() } }
+    var isFolder = false { didSet { updateLook() } }
     var onRemove: (() -> Void)?
     var isRecent = false { didSet { needsLayout = true } }
-    var isPinned = false { didSet { pin.set(isPinned ? "pin.slash" : "pin", isPinned ? "Unpin: leaves Recent tonight" : "Keep in Recent"); needsLayout = true } }
-    var isSelected = false { didSet { updateColors() } }
+    var isPinned = false { didSet { updateLook() } }
+    var isSelected = false { didSet { updateLook() } }
     var hovering = false { didSet { needsLayout = true } }
-    private lazy var pin = GlyphButton("pin", "Keep in Recent") { [weak self] in self?.onPin?() }
-    private lazy var remove = GlyphButton("xmark", "Remove from Recent (⌘W)") { [weak self] in self?.onRemove?() }
-    private let pinMark = NSImageView()
+    private lazy var remove = TextButton("×", "Remove from Recent (⌘W)") { [weak self] in self?.onRemove?() }
 
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
-        label.font = Theme.nameFont
+        mark.font = Theme.mono(11, .bold)
+        mark.textColor = Theme.accent
         label.lineBreakMode = .byTruncatingMiddle
-        pinMark.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")?.withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
-        pinMark.contentTintColor = .tertiaryLabelColor
-        for v in [icon, label, pinMark, pin, remove] as [NSView] { addSubview(v) }
+        for v in [mark, label, remove] as [NSView] { addSubview(v) }
         textField = label
-        updateColors()
+        updateLook()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func updateColors() {
-        icon.contentTintColor = isSelected ? Theme.accent : .secondaryLabelColor
-        label.textColor = isSelected ? Theme.accentText : .labelColor
+    private func updateLook() {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingMiddle
+        let text = NSMutableAttributedString(string: name, attributes: [.foregroundColor: isSelected ? Theme.accentText : NSColor.labelColor])
+        text.append(NSAttributedString(string: (isFolder ? "/" : "") + (isPinned ? " *" : ""), attributes: [.foregroundColor: NSColor.tertiaryLabelColor]))
+        text.addAttributes([.font: Theme.nameFont, .paragraphStyle: style], range: NSRange(location: 0, length: text.length))
+        label.attributedStringValue = text
+        mark.isHidden = !isSelected
     }
 
     override func layout() {
         super.layout()
-        let h = bounds.height, line = Theme.lineHeight(Theme.nameFont)
+        let h = bounds.height, line = Theme.lineHeight(Theme.nameFont), markLine = Theme.lineHeight(mark.font!)
         let tools = isRecent && hovering
-        pin.isHidden = !tools
         remove.isHidden = !tools
-        pinMark.isHidden = !(isRecent && isPinned && !hovering)
-        icon.frame = NSRect(x: 16, y: (h - 18) / 2, width: 18, height: 18)
-        remove.frame = NSRect(x: bounds.width - 32, y: (h - 20) / 2, width: 20, height: 20)
-        pin.frame = NSRect(x: bounds.width - 52, y: (h - 20) / 2, width: 20, height: 20)
-        pinMark.frame = NSRect(x: bounds.width - 28, y: (h - 12) / 2, width: 12, height: 12)
-        let right: CGFloat = tools ? 54 : pinMark.isHidden ? 16 : 32
-        label.frame = NSRect(x: 42, y: (h - line) / 2, width: max(0, bounds.width - 42 - right), height: line)
+        mark.frame = NSRect(x: 17, y: (h - markLine) / 2, width: 14, height: markLine)
+        remove.frame = NSRect(x: bounds.width - 32, y: (h - 24) / 2, width: 22, height: 24)
+        label.frame = NSRect(x: Self.textX - 2, y: (h - line) / 2, width: max(0, bounds.width - Self.textX - (tools ? 32 : 14)), height: line)
     }
 }
 

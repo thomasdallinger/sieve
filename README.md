@@ -25,10 +25,12 @@ the full file name, puts what changed last on top, and has a command bar that ta
 - **Recent instead of tabs.** Folders you open line up in the sidebar. Clicking one doesn't shuffle the list, ⌃Tab
   steps through it, ⌘W removes an entry, and a pin keeps it. The rest clears overnight.
 - **Full names, always.** Extensions are part of the name and always shown, drawn in a quieter tone.
-- **Columns by default.** Each folder is a pane with its own header showing the folder name and item count.
+- **Columns by default.** Folders tile the window edge to edge, always a whole number of them, each with its name and
+  item count on top.
   Arrow keys move between panes, Return renames, Space peeks, ⌘↑ goes up a level.
-- **One-click filters.** Kind chips (folders, documents, PDFs, images, video, audio, archives, code, apps;
-  ⌘-click to combine), date and size menus, and a hidden-files toggle. They apply to browsing and to search.
+- **One line of controls.** Back, forward, the prompt, the current order, *new* and *find*, all as plain words.
+  Sorting, filters (kind, date, size), layout and hidden files share one card behind the order (⌘J). Active filters
+  show up in the top bar until you clear them.
 - **Instant everywhere.** A live name index of your home folder and Applications loads in about 0.1 s and stays
   current through FSEvents. Folders are read with `getattrlistbulk`, many entries per system call.
 
@@ -84,6 +86,7 @@ If you delete Sieve while the setting is on, run `defaults delete -g NSFileViewe
 | ⌘L / ⌘T / ⇧⌘G | Command bar: path, command or description (Tab completes) |
 | ⌃Tab, ⌃⇧Tab | Next, previous folder in Recent |
 | ⌘W, ⇧⌘W | Remove from Recent, close window |
+| ⌘J | View options: sort, filter, layout |
 | ⌘1 / ⌘2 | Columns / List |
 | ⇧⌘. | Show hidden files |
 | ⌥⌘P | Preview pane |
@@ -107,7 +110,7 @@ If you delete Sieve while the setting is on, run `defaults delete -g NSFileViewe
 
 ```
 Sources/SieveCore    UI-free engine: directory reader, name index, matching, descriptions, sort/filter, local model client
-Sources/Sieve         the AppKit app (SwiftUI for the options bar and Settings)
+Sources/Sieve         the AppKit app (SwiftUI for the view options card and Settings)
 Sources/SieveCheck   checks and benchmarks for SieveCore (`sieve-check`)
 scripts/             app bundling, signing, icon
 docs/                development notes and the reasoning behind Sieve

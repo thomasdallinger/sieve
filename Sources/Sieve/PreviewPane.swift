@@ -41,6 +41,7 @@ final class PreviewPane: NSView {
         title.isSelectable = true
         subtitle.font = Theme.smallFont
         subtitle.textColor = .secondaryLabelColor
+        subtitle.lineBreakMode = .byTruncatingTail
         grid.rowSpacing = 6
         grid.columnSpacing = 14
         openButton.isOn = true
@@ -123,7 +124,7 @@ final class PreviewPane: NSView {
             if item.isContainer {
                 clearMedia()
                 iconView.image = IconProvider.glyph("folder.fill", points: 56)
-                iconView.contentTintColor = Theme.accent
+                iconView.contentTintColor = Theme.folder
             } else {
                 showMedia(item)
             }

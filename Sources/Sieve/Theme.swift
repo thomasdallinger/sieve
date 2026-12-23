@@ -3,7 +3,7 @@ import SieveCore
 import SwiftUI
 
 /// Sieve's visual language: a terminal with the manners of a modern app. Everything is set in the system
-/// monospace, panes are thin-ruled cards on an ink canvas, and one amber (the colour of old phosphor screens)
+/// monospace, panes are tiled edge to edge with hairlines between them, and one amber (the colour of old phosphor screens)
 /// marks where you are, what matched and what is active. See DESIGN.md.
 enum Theme {
     static let rowHeight: CGFloat = 26
@@ -13,7 +13,6 @@ enum Theme {
     static let headerFont = mono(12, .semibold)
     static let motion: TimeInterval = 0.18
     static let cardRadius: CGFloat = 8
-    static let cardGap: CGFloat = 8
     static let rowRadius: CGFloat = 5
     /// Distance from a pane's edge to its content, shared by headers, rows, bars and the status line.
     static let gutter: CGFloat = 14
@@ -48,6 +47,8 @@ enum Theme {
 
     /// Phosphor amber: the prompt, folders, matches, active places. Darker on paper so it stays readable.
     static let accent = dynamic("SieveAccent", light: 0xA35F00, dark: 0xFFB224)
+    /// Folder glyphs: a fill can be brighter than text.
+    static let folder = dynamic("SieveFolder", light: 0xE2950F, dark: 0xFFB224)
     /// Solid selection. Text on it is ink, like inverse video.
     static let selection = dynamic("SieveSelection", light: 0xFFB224, dark: 0xFFB224)
     static let onSelection = rgb(0x1A1203)
@@ -55,14 +56,11 @@ enum Theme {
     static let accentSoft = dynamic("SieveAccentSoft", light: 0xE69100, dark: 0xFFB224, alpha: 0.2, darkAlpha: 0.15)
     /// Text on the accent tint.
     static let accentText = dynamic("SieveAccentText", light: 0x7D4800, dark: 0xFFC95C)
-    /// Window background behind the panes.
-    static let canvas = dynamic("SieveCanvas", light: 0xEAE9E4, dark: 0x0C0D0F)
-    /// Panes: columns, lists, results, preview.
-    static let card = dynamic("SieveCard", light: 0xFBFAF7, dark: 0x131518)
+    /// The one surface everything but the sidebar sits on, and cards that float above it.
+    static let card = dynamic("SieveCard", light: 0xFBFAF7, dark: 0x111316)
     static let cardBorder = dynamic("SieveCardBorder", light: 0x000000, dark: 0xFFFFFF, alpha: 0.1, darkAlpha: 0.085)
     static let hover = dynamic("SieveHover", light: 0x000000, dark: 0xFFFFFF, alpha: 0.05, darkAlpha: 0.055)
     static let sidebar = dynamic("SieveSidebar", light: 0xE2E1DA, dark: 0x090A0B)
-    static let live = dynamic("SieveLive", light: 0x2F7D4F, dark: 0x5FD38D)
 
     static var swiftAccent: Color { Color(nsColor: accent) }
 
@@ -217,7 +215,7 @@ func drawDropTarget(in rect: NSRect) {
     path.stroke()
 }
 
-/// Rounded, thin-ruled pane on the canvas. Content added to `contentView` is clipped to the rounded corners.
+/// Rounded card that floats above the window (suggestions, view options). Content added to `contentView` is clipped to the rounded corners.
 final class CardView: NSView {
     let contentView = NSView()
 
@@ -312,28 +310,12 @@ final class PillButton: NSButton {
     }
 }
 
-/// Borderless symbol button that appears in amber under the pointer (pin, remove, new item …).
-final class GlyphButton: NSButton {
-    private var onPress: (() -> Void)?
+/// Hairline between two panes.
+final class Rule: NSView {
+    override func draw(_ dirtyRect: NSRect) { Theme.cardBorder.setFill(); bounds.fill() }
+}
 
-    convenience init(_ symbol: String, _ label: String, size: CGFloat = 10, onPress: @escaping () -> Void) {
-        self.init(frame: .zero)
-        self.onPress = onPress
-        set(symbol, label, size: size)
-        isBordered = false
-        imagePosition = .imageOnly
-        contentTintColor = .secondaryLabelColor
-        target = self
-        action = #selector(pressed)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
-    }
-
-    func set(_ symbol: String, _ label: String, size: CGFloat = 10) {
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)?.withSymbolConfiguration(.init(pointSize: size, weight: .semibold))
-        toolTip = label
-    }
-
-    @objc private func pressed() { onPress?() }
-    override func mouseEntered(with event: NSEvent) { contentTintColor = Theme.accent }
-    override func mouseExited(with event: NSEvent) { contentTintColor = .secondaryLabelColor }
+/// List or results on the left, preview on the right, one hairline between them.
+final class PaneSplitView: NSSplitView {
+    override var dividerColor: NSColor { Theme.cardBorder }
 }

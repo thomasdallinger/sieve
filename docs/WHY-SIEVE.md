@@ -9,7 +9,7 @@ describes behavior anyone can observe by using the system, and what Sieve does i
 | Results trickle in | Results arrive as the search service gathers them, and folders it skips (e.g. `node_modules`, excluded volumes) never appear. | An in-memory name index kept current through FSEvents. A whole home folder is searched in a few milliseconds, and folders outside it get a temporary index on demand. |
 | Extensions disappear | File extensions can be hidden globally or per file, so `report.pdf.app` can pass as a PDF. | Extensions are always shown. There is no setting to hide them. |
 | Sorting is hidden and per folder | In column view, sorting lives in a separate options panel and is remembered per folder. | One rule for every folder, always visible in words. Newest first by default, files and folders together. |
-| No filtering while browsing | You can't quickly show "only PDFs from the last week" in the folder you're looking at. | One-click kind chips plus date, size and hidden-file filters that apply to browsing and search alike. |
+| No filtering while browsing | You can't quickly show "only PDFs from the last week" in the folder you're looking at. | Kind, date, size and hidden-file filters on one card (⌘J) that apply to browsing and search alike. |
 | Synonyms and other languages | Searching "invoice" won't surface `Rechnung_2024.pdf`. | A built-in word list and a small local model suggest translations and synonyms. They run through the same literal search and are shown separately, each labelled with the word it matched. |
 | You know what it is, not where | Getting to a folder means knowing its path or clicking your way there. | The command bar takes a description ("newest screenshot on the desktop") and offers a best match plus a few alternatives. |
 

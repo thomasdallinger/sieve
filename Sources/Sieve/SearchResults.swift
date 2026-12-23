@@ -29,9 +29,8 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
     private let model: LocalModel
     private let table = FileTableView()
     private let scopeBar = ScopeBar()
-    private let split = NSSplitView()
+    private let split = PaneSplitView()
     private let preview = PreviewPane()
-    private var previewCard: NSView!
     private let queue = DispatchQueue(label: "sieve.search", qos: .userInitiated)
 
     private(set) var query = SearchQuery("")
@@ -107,9 +106,8 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
         }
         split.isVertical = true
         split.dividerStyle = .thin
-        split.addArrangedSubview(onCard(left, inset: NSEdgeInsets(top: 0, left: Theme.cardGap, bottom: Theme.cardGap, right: Theme.cardGap / 2)))
-        previewCard = onCard(preview, inset: NSEdgeInsets(top: 0, left: Theme.cardGap / 2, bottom: Theme.cardGap, right: Theme.cardGap))
-        split.addArrangedSubview(previewCard)
+        split.addArrangedSubview(left)
+        split.addArrangedSubview(preview)
         split.setHoldingPriority(.defaultLow - 1, forSubviewAt: 0)
         split.setHoldingPriority(.defaultLow + 1, forSubviewAt: 1)
         view = split
@@ -132,9 +130,9 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
     func updatePreviewVisibility() {
         // Options can change before this view was ever shown; there is nothing to lay out yet.
         guard isViewLoaded else { return }
-        previewCard.isHidden = !Preferences.shared.showPreview
+        preview.isHidden = !Preferences.shared.showPreview
         split.adjustSubviews()
-        if !previewCard.isHidden, previewCard.frame.width < 200 || previewCard.frame.width > split.bounds.width * 0.4 {
+        if !preview.isHidden, preview.frame.width < 200 || preview.frame.width > split.bounds.width * 0.4 {
             split.setPosition(max(320, split.bounds.width - 320), ofDividerAt: 0)
         }
     }
@@ -631,7 +629,7 @@ final class ScopeBar: NSView {
         timing.textColor = .tertiaryLabelColor
         for v in [pills, timing] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            pills.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.cardGap),
+            pills.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Theme.gutter),
             pills.centerYAnchor.constraint(equalTo: centerYAnchor),
             timing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Theme.gutter),
             timing.centerYAnchor.constraint(equalTo: centerYAnchor),

@@ -172,6 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             kindMenu.submenu?.addItem(item(category.title, #selector(BrowserWindowController.toggleFilterKind(_:)), "", [], represented: category.rawValue))
         }
         menu("View", [
+            item("View Options", #selector(BrowserWindowController.showViewOptions(_:)), "j"),
+            sep(),
             item("Columns", #selector(BrowserWindowController.setColumnsView(_:)), "1"),
             item("List", #selector(BrowserWindowController.setListView(_:)), "2"),
             sep(),

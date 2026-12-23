@@ -124,7 +124,7 @@ final class FileCellView: NSTableCellView {
     }
 
     private func tintIcon(emphasized: Bool) {
-        icon.contentTintColor = emphasized ? nil : item?.isContainer == true ? Theme.accent : .secondaryLabelColor
+        icon.contentTintColor = emphasized ? nil : item?.isContainer == true ? Theme.folder : .secondaryLabelColor
     }
 
     private func layoutContents() {
@@ -206,7 +206,7 @@ extension FileCellView: NSTextFieldDelegate {
     }
 }
 
-/// Configures a table the way all Sieve file lists look: plain rows on a card, selection drawn by
+/// Configures a table the way all Sieve file lists look: plain rows, selection drawn by
 /// `SieveRowView` (the delegate returns one per row), no grid.
 func styleFileTable(_ table: NSTableView, rowHeight: CGFloat = Theme.rowHeight) {
     table.style = .plain
@@ -299,25 +299,4 @@ final class TextCell: NSTableCellView {
     override var backgroundStyle: NSView.BackgroundStyle {
         didSet { label.textColor = backgroundStyle == .emphasized ? Theme.onSelection.withAlphaComponent(0.8) : .secondaryLabelColor }
     }
-}
-
-/// Puts `content` on a card inset from a canvas-colored background (lists, results, preview).
-func onCard(_ content: NSView, inset: NSEdgeInsets = NSEdgeInsets(top: 0, left: Theme.cardGap, bottom: Theme.cardGap, right: Theme.cardGap)) -> NSView {
-    let canvas = FillView(Theme.canvas)
-    let card = CardView()
-    card.translatesAutoresizingMaskIntoConstraints = false
-    content.translatesAutoresizingMaskIntoConstraints = false
-    canvas.addSubview(card)
-    card.contentView.addSubview(content)
-    NSLayoutConstraint.activate([
-        card.topAnchor.constraint(equalTo: canvas.topAnchor, constant: inset.top),
-        card.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: inset.left),
-        card.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -inset.right),
-        card.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -inset.bottom),
-        content.topAnchor.constraint(equalTo: card.contentView.topAnchor),
-        content.leadingAnchor.constraint(equalTo: card.contentView.leadingAnchor),
-        content.trailingAnchor.constraint(equalTo: card.contentView.trailingAnchor),
-        content.bottomAnchor.constraint(equalTo: card.contentView.bottomAnchor),
-    ])
-    return canvas
 }

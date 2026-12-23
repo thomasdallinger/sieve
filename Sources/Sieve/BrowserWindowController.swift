@@ -4,9 +4,10 @@ import Quartz
 import SieveCore
 import SwiftUI
 
-/// One browser window: sidebar, command bar, view options, the current content (columns, list or search), status.
+/// One browser window: sidebar, one top bar, the current content (columns, list or search), status. View options
+/// wait in a card behind the top bar.
 final class BrowserWindowController: NSWindowController, NSWindowDelegate, BrowserHost, NSToolbarDelegate,
-    NSSearchFieldDelegate, NSMenuDelegate, NSMenuItemValidation, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    NSTextFieldDelegate, NSMenuDelegate, NSMenuItemValidation, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
 
     struct Location: Equatable {
         var root: String
@@ -25,9 +26,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     private let contentHost = NSView()
     let commandBar = CommandBar()
     let statusBar = StatusBar()
-    private var optionsBar: NSHostingView<ViewOptionsBar>!
+    private(set) lazy var topBar = TopBar(prompt: commandBar)
+    private let viewCard = DropCard()
+    private let splitController = NSSplitViewController()
     private(set) var current: BrowserContent
-    private var searchField: NSSearchField?
+    private var searchField: NSTextField { topBar.find.field }
     private(set) var back: [Location] = []
     private(set) var forward: [Location] = []
     private(set) var location = Location(root: NSHomeDirectory(), selected: nil)
@@ -46,9 +49,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         window.minSize = NSSize(width: 760, height: 420)
         window.titlebarSeparatorStyle = .none
         window.titlebarAppearsTransparent = true
-        // The location pill in the toolbar names the folder; no separate window title.
+        // The prompt in the top bar names the folder; no separate window title.
         window.titleVisibility = .hidden
-        window.backgroundColor = Theme.canvas
+        window.backgroundColor = Theme.card
         window.toolbarStyle = .unified
         // The sidebar's Recent list does what window tabs did.
         window.tabbingMode = .disallowed
@@ -90,25 +93,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     // MARK: Layout
 
     private func buildLayout() {
-        let split = NSSplitViewController()
+        let split = splitController
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
         sidebarItem.minimumThickness = 200
         sidebarItem.maximumThickness = 320
         sidebarItem.canCollapse = true
         let content = NSViewController()
-        let root = FillView(Theme.canvas)
+        let root = FillView(Theme.card)
         content.view = root
-        optionsBar = NSHostingView(rootView: ViewOptionsBar(prefs: .shared, searching: false))
-        for v in [optionsBar!, contentHost, statusBar] as [NSView] {
+        let rule = Rule()
+        root.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(fitTopBar), name: NSView.frameDidChangeNotification, object: root)
+        contentRoot = root
+        for v in [rule, contentHost, statusBar] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(v)
         }
         NSLayoutConstraint.activate([
-            optionsBar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
-            optionsBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            optionsBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            optionsBar.heightAnchor.constraint(equalToConstant: 40),
-            contentHost.topAnchor.constraint(equalTo: optionsBar.bottomAnchor),
+            rule.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            rule.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            rule.heightAnchor.constraint(equalToConstant: 1),
+            contentHost.topAnchor.constraint(equalTo: rule.bottomAnchor),
             contentHost.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             contentHost.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             contentHost.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
@@ -143,17 +149,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         v.frame = contentHost.bounds
         v.autoresizingMask = [.width, .height]
         contentHost.addSubview(v)
-        optionsBar.rootView = ViewOptionsBar(prefs: .shared, searching: content === search)
+        viewCard.close()
         updateChrome()
     }
 
     private func observePreferences() {
         let prefs = Preferences.shared
         prefs.$sort.dropFirst().removeDuplicates().sink { [weak self] _ in
-            DispatchQueue.main.async { self?.columns.applyViewOptions(); self?.list.applyViewOptions() }
+            DispatchQueue.main.async { self?.columns.applyViewOptions(); self?.list.applyViewOptions(); self?.updateTopBar() }
         }.store(in: &subscriptions)
         prefs.$searchSort.dropFirst().removeDuplicates().sink { [weak self] _ in
-            DispatchQueue.main.async { self?.search.applyViewOptions() }
+            DispatchQueue.main.async { self?.search.applyViewOptions(); self?.updateTopBar() }
         }.store(in: &subscriptions)
         prefs.$filter.dropFirst().removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async {
@@ -170,120 +176,79 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         }.store(in: &subscriptions)
     }
 
-    // MARK: Toolbar
+    // MARK: Top bar
 
-    private enum ToolbarID {
-        static let navigation = NSToolbarItem.Identifier("navigation")
-        static let location = NSToolbarItem.Identifier("location")
-        static let viewMode = NSToolbarItem.Identifier("viewMode")
-        static let preview = NSToolbarItem.Identifier("preview")
-        static let newItem = NSToolbarItem.Identifier("newItem")
-        static let search = NSToolbarItem.Identifier("search")
-    }
+    /// The toolbar holds a single item, the top bar, so the window's own buttons sit on the same line with it.
+    private static let topBarID = NSToolbarItem.Identifier("topBar")
+    private weak var contentRoot: NSView?
 
     private func buildToolbar() {
-        let toolbar = NSToolbar(identifier: "SieveToolbar")
+        topBar.back.onPress = { [weak self] in self?.goBack(nil) }
+        topBar.forward.onPress = { [weak self] in self?.goForward(nil) }
+        topBar.filter.onPress = { Preferences.shared.filter.clear() }
+        topBar.view.onPress = { [weak self] in self?.showViewOptions(nil) }
+        topBar.new.onPress = { [weak self] in self?.showNewMenu() }
+        topBar.find.field.delegate = self
+        topBar.find.onClear = { [weak self] in self?.setSearchText(""); self?.current.focusContent() }
+        let toolbar = NSToolbar(identifier: "SieveTopBar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
         window?.toolbar = toolbar
+        fitTopBar()
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, ToolbarID.navigation, ToolbarID.location, .flexibleSpace,
-         ToolbarID.newItem, ToolbarID.viewMode, ToolbarID.preview, ToolbarID.search]
-    }
-
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.sidebarTrackingSeparator, Self.topBarID] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        func symbol(_ name: String, _ label: String) -> NSImage {
-            NSImage(systemSymbolName: name, accessibilityDescription: label)!
-        }
-        switch id {
-        case ToolbarID.location:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.view = commandBar
-            item.label = "Command Bar"
-            // In a narrow window the buttons move into the overflow menu first.
-            item.visibilityPriority = .user
-            return item
-        case ToolbarID.navigation:
-            let group = NSToolbarItemGroup(itemIdentifier: id, images: [symbol("chevron.left", "Back"), symbol("chevron.right", "Forward")],
-                                           selectionMode: .momentary, labels: ["Back", "Forward"], target: self, action: #selector(navigationClicked(_:)))
-            group.controlRepresentation = .expanded
-            group.isNavigational = true
-            group.label = "Back/Forward"
-            return group
-        case ToolbarID.viewMode:
-            let group = NSToolbarItemGroup(itemIdentifier: id, images: ViewMode.allCases.map { symbol($0.symbol, $0.title) },
-                                           selectionMode: .selectOne, labels: ViewMode.allCases.map(\.title), target: self,
-                                           action: #selector(viewModeClicked(_:)))
-            group.label = "View"
-            group.visibilityPriority = .low
-            group.toolTip = "Columns (⌘1) or List (⌘2)"
-            group.selectedIndex = ViewMode.allCases.firstIndex(of: Preferences.shared.viewMode) ?? 0
-            return group
-        case ToolbarID.preview:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.image = symbol("sidebar.right", "Preview")
-            item.label = "Preview"
-            item.visibilityPriority = .low
-            item.toolTip = "Show or hide the preview pane in list and search (⌥⌘P)"
+        guard id == Self.topBarID else { return nil }
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.view = topBar
+        item.label = "Top Bar"
+        item.visibilityPriority = .user
+        return item
+    }
+
+    private static let windowButtonsWidth: CGFloat = 84, toolbarPadding: CGFloat = 28
+
+    @objc private func fitTopBar() {
+        guard let contentRoot, let window, window.toolbar != nil else { return }
+        viewCard.close()
+        let fullScreen = window.styleMask.contains(.fullScreen)
+        topBar.fit(min(contentRoot.frame.width, window.frame.width - (fullScreen ? 0 : Self.windowButtonsWidth)) - Self.toolbarPadding)
+    }
+
+    private func updateTopBar() {
+        topBar.back.isEnabled = !back.isEmpty || isSearching
+        topBar.forward.isEnabled = !forward.isEmpty
+        let prefs = Preferences.shared
+        topBar.show(sort: isSearching && !showingRecents ? prefs.searchSort : prefs.sort, filter: prefs.filter)
+    }
+
+    /// The card with everything about sorting, filtering and layout (⌘J).
+    @objc func showViewOptions(_ sender: Any?) {
+        viewCard.toggle(ViewPanel(prefs: .shared, searching: isSearching && !showingRecents,
+                                  setLayout: { [weak self] mode in self?.setViewMode(mode, focus: false) },
+                                  toggleSidebar: { [weak self] in self?.splitController.toggleSidebar(nil) },
+                                  sidebarShown: !(splitController.splitViewItems.first?.isCollapsed ?? true)), under: topBar.view)
+    }
+
+    #if DEBUG || SCENARIO
+    var viewCardWindow: NSWindow? { viewCard.panel }
+    func toggleSidebarFromScript() { splitController.toggleSidebar(nil) }
+    #endif
+
+    private func showNewMenu() {
+        let menu = NSMenu()
+        for (title, action, mods) in [("New Folder", #selector(newFolder(_:)), NSEvent.ModifierFlags([.command, .shift])),
+                                      ("New File", #selector(newFile(_:)), NSEvent.ModifierFlags([.command, .option]))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "n")
+            item.keyEquivalentModifierMask = mods
             item.target = self
-            item.action = #selector(togglePreview(_:))
-            return item
-        case ToolbarID.newItem:
-            let item = NSMenuToolbarItem(itemIdentifier: id)
-            item.image = symbol("plus", "New")
-            item.label = "New"
-            item.visibilityPriority = .low
-            item.toolTip = "New folder (⇧⌘N) or file (⌥⌘N)"
-            item.showsIndicator = false
-            let menu = NSMenu()
-            for (title, name, action, mods) in [("New Folder", "folder.badge.plus", #selector(newFolder(_:)), NSEvent.ModifierFlags([.command, .shift])),
-                                                ("New File", "doc.badge.plus", #selector(newFile(_:)), NSEvent.ModifierFlags([.command, .option]))] {
-                let entry = NSMenuItem(title: title, action: action, keyEquivalent: "n")
-                entry.keyEquivalentModifierMask = mods
-                entry.target = self
-                entry.image = symbol(name, title)
-                menu.addItem(entry)
-            }
-            item.menu = menu
-            return item
-        case ToolbarID.search:
-            let item = NSSearchToolbarItem(itemIdentifier: id)
-            item.searchField.delegate = self
-            item.searchField.sendsSearchStringImmediately = true
-            item.searchField.sendsWholeSearchString = false
-            item.searchField.placeholderString = "find by name"
-            item.searchField.font = Theme.nameFont
-            item.preferredWidthForSearchField = 230
-            searchField = item.searchField
-            return item
-        default:
-            return nil
+            menu.addItem(item)
         }
-    }
-
-    @objc private func navigationClicked(_ sender: NSToolbarItemGroup) {
-        if sender.selectedIndex == 0 { goBack(nil) } else { goForward(nil) }
-    }
-
-    @objc private func viewModeClicked(_ sender: NSToolbarItemGroup) {
-        setViewMode(ViewMode.allCases[sender.selectedIndex], focus: true)
-    }
-
-    private func updateToolbarState() {
-        for item in window?.toolbar?.items ?? [] {
-            if item.itemIdentifier == ToolbarID.navigation, let group = item as? NSToolbarItemGroup {
-                group.subitems[0].isEnabled = !back.isEmpty || isSearching
-                group.subitems[1].isEnabled = !forward.isEmpty
-            }
-            if item.itemIdentifier == ToolbarID.viewMode, let group = item as? NSToolbarItemGroup {
-                group.selectedIndex = ViewMode.allCases.firstIndex(of: Preferences.shared.viewMode) ?? 0
-            }
-        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: topBar.new.bounds.maxY + 6), in: topBar.new)
     }
 
     // MARK: Navigation
@@ -422,16 +387,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
                 apply(Location(root: location.root, selected: selected ?? (list.directory == location.root ? nil : list.directory)))
             }
         }
-        updateToolbarState()
+        updateTopBar()
         if focus { current.focusContent() }
     }
 
     // MARK: Search
 
     func controlTextDidChange(_ obj: Notification) {
-        guard let field = obj.object as? NSSearchField, field === searchField else { return }
+        guard let field = obj.object as? NSTextField, field === searchField else { return }
+        topBar.find.update(focused: true)
         handleSearchText(field.stringValue)
     }
+
+    func controlTextDidEndEditing(_ obj: Notification) { topBar.find.update(focused: false) }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         guard control === searchField else { return false }
@@ -440,7 +408,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
             if isSearching { search.focusContent() } else { current.focusContent() }
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            if searchField?.stringValue.isEmpty == false { setSearchText("") }
+            if !searchField.stringValue.isEmpty { setSearchText("") }
             current.focusContent()
             return true
         default:
@@ -464,12 +432,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     }
 
     func setSearchText(_ text: String) {
-        searchField?.stringValue = text
+        searchField.stringValue = text
+        topBar.find.update(focused: searchField.currentEditor() != nil)
         handleSearchText(text)
     }
 
     private func endSearch(restore: Bool) {
-        searchField?.stringValue = ""
+        searchField.stringValue = ""
+        topBar.find.update(focused: searchField.currentEditor() != nil)
         showingRecents = false
         search.run("", folder: search.folder)
         setContent(Preferences.shared.viewMode == .columns ? columns : list)
@@ -478,7 +448,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     }
 
     func showRecents() {
-        if isSearching { searchField?.stringValue = "" }
+        if isSearching { searchField.stringValue = ""; topBar.find.update(focused: false) }
         showingRecents = true
         setContent(search)
         search.showRecents()
@@ -544,11 +514,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         window?.title = title
         window?.representedURL = isSearching ? nil : URL(fileURLWithPath: folder)
         if let window, !isSearching { window.standardWindowButton(.documentIconButton)?.image = IconProvider.shared.icon(forPath: folder) }
-        searchField?.placeholderString = "find in \(SidebarViewController.title(for: folder))"
+        topBar.find.placeholder = "find in \(SidebarViewController.title(for: folder))"
         let selection = current.selectedItems
         let shownPath = selection.count == 1 ? selection[0].path : (isSearching ? folder : (columns.selectedPath.flatMap { _ in selection.first?.path } ?? folder))
         commandBar.show(path: shownPath)
-        statusBar.show(status: statusText(folder: folder, selection: selection))
+        statusBar.show(status: statusText(selection: selection), free: Self.freeSpace(at: folder).map { "\(Format.size($0)) free" } ?? "")
         if !isSearching && !showingRecents {
             if let recent = activeRecent { sidebar.highlight(.recent(recent)) } else {
                 sidebar.highlight(Preferences.shared.favorites.contains(location.root) || location.root.hasPrefix("/Volumes/") || location.root == "/"
@@ -558,18 +528,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
             sidebar.highlight(nil)
         }
         settle()
-        updateToolbarState()
+        updateTopBar()
     }
 
-    private func statusText(folder: String, selection: [FileItem]) -> String {
+    private func statusText(selection: [FileItem]) -> String {
         var parts: [String] = []
         if !isSearching { parts.append(Format.count(current.visibleItemCount, "item")) }
         if selection.count > 0 {
             let bytes = selection.reduce(Int64(0)) { $0 + $1.size }
             parts.append("\(selection.count.formatted()) selected" + (bytes > 0 ? " (\(Format.size(bytes)))" : ""))
         }
-        if Preferences.shared.filter.isActive { parts.append("filtered") }
-        if let free = Self.freeSpace(at: folder) { parts.append("\(Format.size(free)) free") }
         return parts.joined(separator: "  ·  ")
     }
 
@@ -831,7 +799,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         let main = indexes().main
         statusBar.showIndex(names: main.count, building: main.isBuilding)
     }
-    @objc func focusSearch(_ sender: Any?) { if let searchField { window?.makeFirstResponder(searchField) } }
+    @objc func focusSearch(_ sender: Any?) { window?.makeFirstResponder(searchField) }
     @objc func setColumnsView(_ sender: Any?) { setViewMode(.columns, focus: true) }
     @objc func setListView(_ sender: Any?) { setViewMode(.list, focus: true) }
     @objc func toggleHidden(_ sender: Any?) { Preferences.shared.filter.showHidden.toggle() }

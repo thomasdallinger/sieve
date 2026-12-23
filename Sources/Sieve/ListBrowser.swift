@@ -7,9 +7,8 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
     weak var host: BrowserHost?
     private let outline = FileOutlineView()
     private var scroll: NSScrollView!
-    private var split = NSSplitView()
+    private var split = PaneSplitView()
     private let preview = PreviewPane()
-    private var previewCard: NSView!
     private(set) var directory = NSHomeDirectory()
     private var roots: [FileItem] = []
     private var listings: [String: [FileItem]] = [:]
@@ -38,16 +37,19 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
         outline.keyHandler = self
         outline.target = self
         outline.doubleAction = #selector(doubleClicked)
-        outline.autosaveName = "SieveListColumns"
+        // fitColumns() does the sizing; the table stretching its last column would get in the way.
+        outline.columnAutoresizingStyle = .noColumnAutoresizing
+        outline.autosaveName = "SieveListDetails"
         outline.autosaveTableColumns = true
         outline.indentationPerLevel = 14
         outline.menu = host?.makeContextMenu()
         scroll = makeScrollView(for: outline)
+        scroll.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(fitColumns), name: NSView.frameDidChangeNotification, object: scroll.contentView)
         split.isVertical = true
         split.dividerStyle = .thin
-        split.addArrangedSubview(onCard(scroll, inset: NSEdgeInsets(top: 0, left: Theme.cardGap, bottom: Theme.cardGap, right: Theme.cardGap / 2)))
-        previewCard = onCard(preview, inset: NSEdgeInsets(top: 0, left: Theme.cardGap / 2, bottom: Theme.cardGap, right: Theme.cardGap))
-        split.addArrangedSubview(previewCard)
+        split.addArrangedSubview(scroll)
+        split.addArrangedSubview(preview)
         split.setHoldingPriority(.defaultLow - 1, forSubviewAt: 0)
         split.setHoldingPriority(.defaultLow + 1, forSubviewAt: 1)
         view = split
@@ -65,16 +67,33 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
     override func viewDidLayout() {
         super.viewDidLayout()
         if !placedDivider, split.bounds.width > 0 { placedDivider = true; updatePreviewVisibility() }
+        fitColumns()
+    }
+
+    /// The name takes what the details leave. When it gets tight, the least useful details go first.
+    @objc private func fitColumns() {
+        let width = scroll.contentSize.width
+        guard width > 0 else { return }
+        var details = outline.tableColumns.filter { $0.identifier.rawValue != "name" }
+        func taken() -> CGFloat { details.reduce(0) { $0 + $1.width } }
+        for id in ["added", "kind", "size"] where width - taken() < 260 { details.removeAll { $0.identifier.rawValue == id } }
+        for column in outline.tableColumns where column.identifier.rawValue != "name" {
+            let hide = !details.contains(column)
+            if column.isHidden != hide { column.isHidden = hide }
+        }
+        let name = outline.tableColumn(withIdentifier: .init("name")), rest = (width - taken()).rounded(.down)
+        if let name, abs(name.width - rest) > 0.5 { name.width = rest }
     }
 
     func updatePreviewVisibility() {
         // Options can change before this view was ever shown; there is nothing to lay out yet.
         guard isViewLoaded else { return }
-        previewCard.isHidden = !Preferences.shared.showPreview
+        preview.isHidden = !Preferences.shared.showPreview
         split.adjustSubviews()
-        if !previewCard.isHidden, previewCard.frame.width < 200 || previewCard.frame.width > split.bounds.width * 0.4 {
+        if !preview.isHidden, preview.frame.width < 200 || preview.frame.width > split.bounds.width * 0.4 {
             split.setPosition(max(300, split.bounds.width - 320), ofDividerAt: 0)
         }
+        fitColumns()
     }
 
     func show(_ path: String, selecting: String? = nil) {

@@ -2,7 +2,7 @@ import AppKit
 import SieveCore
 
 /// Column view: one table per folder from the location root down to the selection, then a preview of the
-/// selected file. Built from plain view-based tables (not NSBrowser) so rows, keys and drag & drop behave the
+/// selected file. Columns tile the window: a whole number of them always fits, so none is ever cut at the edge. Built from plain view-based tables (not NSBrowser) so rows, keys and drag & drop behave the
 /// same as in every other Sieve view.
 final class ColumnBrowserViewController: NSViewController, BrowserContent {
     weak var host: BrowserHost?
@@ -10,9 +10,9 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
     private let strip = FlippedView()
     private(set) var columns: [DirectoryColumn] = []
     private let preview = PreviewPane()
-    private let previewCard = CardView()
     private var previewVisible = false
-    private var previewWidth: CGFloat = 340
+    private static let previewWidth: CGFloat = 300
+    private var laidOutWidth: CGFloat = 0
     private(set) var rootPath = NSHomeDirectory()
     private weak var focusedColumn: DirectoryColumn?
 
@@ -24,14 +24,19 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
         scrollView.horizontalScrollElasticity = .allowed
         scrollView.verticalScrollElasticity = .none
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = Theme.canvas
+        scrollView.backgroundColor = Theme.card
         scrollView.documentView = strip
         view = scrollView
+        NotificationCenter.default.addObserver(self, selector: #selector(settleScroll), name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        layoutColumns(animated: false)
+        layoutColumns()
+        if laidOutWidth != scrollView.contentSize.width {
+            laidOutWidth = scrollView.contentSize.width
+            scrollToEnd(animated: false)
+        }
     }
 
     // MARK: Navigation
@@ -69,7 +74,7 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
         focusedColumn = opensFolder ? columns.last
             : columns.first { $0.selectedItems.contains { $0.path == target } } ?? columns.last { !$0.selectedItems.isEmpty } ?? columns.first
         if view.window?.firstResponder is NSTableView { view.window?.makeFirstResponder(focusedColumn?.table) }
-        layoutColumns(animated: false)
+        layoutColumns()
         scrollToEnd(animated: false)
         host?.contentLocationDidChange()
     }
@@ -111,7 +116,7 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
 
     @discardableResult
     private func addColumn(_ path: String) -> DirectoryColumn {
-        let column = DirectoryColumn(path: path, width: CGFloat(Preferences.shared.columnWidth))
+        let column = DirectoryColumn(path: path)
         column.owner = self
         column.table.menu = host?.makeContextMenu()
         column.load()
@@ -139,10 +144,10 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
         } else {
             setPreview(nil)
         }
-        layoutColumns(animated: false)
+        layoutColumns()
         scrollToEnd(animated: !hadNeighbor)
         if !hadNeighbor {
-            if previewVisible { slideIn(previewCard) } else if columns.count > index + 1 { slideIn(columns[index + 1].container) }
+            if previewVisible { slideIn(preview) } else if columns.count > index + 1 { slideIn(columns[index + 1].container) }
         }
         host?.contentSelectionDidChange()
         host?.contentLocationDidChange()
@@ -152,22 +157,18 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
         if let items {
             preview.show(items)
             if !previewVisible {
-                if preview.superview == nil {
-                    preview.frame = previewCard.contentView.bounds
-                    preview.autoresizingMask = [.width, .height]
-                    previewCard.contentView.addSubview(preview)
-                }
-                strip.addSubview(previewCard)
+                strip.addSubview(preview)
                 previewVisible = true
             }
         } else if previewVisible {
-            previewCard.removeFromSuperview()
+            preview.removeFromSuperview()
             previewVisible = false
         }
     }
 
     func columnDidFocus(_ column: DirectoryColumn) {
         focusedColumn = column
+        markCurrent()
         host?.contentSelectionDidChange()
     }
 
@@ -191,30 +192,57 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
     func resizeColumn(_ column: DirectoryColumn, to width: CGFloat, all: Bool) {
         let w = min(800, max(140, width))
         if all {
-            for c in columns { c.width = w }
+            for c in columns { c.customWidth = nil }
             Preferences.shared.columnWidth = Double(w)
         } else {
-            column.width = w
+            column.customWidth = w
         }
-        layoutColumns(animated: false)
+        layoutColumns()
     }
 
     // MARK: Layout
 
-    private func layoutColumns(animated: Bool) {
-        let height = scrollView.contentSize.height
-        var x: CGFloat = Theme.cardGap / 2
+    private func layoutColumns() {
+        let size = scrollView.contentSize
+        guard size.width > 0 else { return }
+        // As many columns of about the preferred width as fit, stretched to fill the window exactly.
+        let slot = size.width / max(1, (size.width / CGFloat(Preferences.shared.columnWidth)).rounded(.down))
+        var x: CGFloat = 0
+        func place(_ pane: NSView, _ width: CGFloat) {
+            pane.frame = NSRect(x: x.rounded(), y: 0, width: (x + width).rounded() - x.rounded(), height: size.height)
+            x += width
+        }
         for column in columns {
-            column.container.frame = NSRect(x: x, y: 0, width: column.width, height: height)
-            x += column.width
+            column.width = column.customWidth ?? slot
+            place(column.container, column.width)
         }
+        // The preview fills what is left; without enough room it takes whole columns, too.
         if previewVisible {
-            // The preview fills what is left, ending one gap before the edge like every other pane.
-            let w = max(previewWidth, scrollView.contentSize.width - x - Theme.cardGap * 1.5)
-            previewCard.frame = NSRect(x: x + Theme.cardGap / 2, y: 0, width: w, height: max(0, height - Theme.cardGap))
-            x += w + Theme.cardGap / 2
+            let rest = size.width - x
+            place(preview, rest >= Self.previewWidth ? rest : min(size.width, max(1, (Self.previewWidth / slot).rounded()) * slot))
         }
-        strip.frame = NSRect(x: 0, y: 0, width: max(x + (previewVisible ? Theme.cardGap : Theme.cardGap / 2), scrollView.contentSize.width), height: height)
+        // Room to scroll until a column starts exactly at the left edge.
+        let end = x.rounded()
+        endOffset = end <= size.width ? 0 : columnStarts.first { $0 >= end - size.width - 1 } ?? end - size.width
+        strip.frame = NSRect(x: 0, y: 0, width: max(end, endOffset + size.width), height: size.height)
+        markCurrent()
+    }
+
+    /// Scroll position that shows the deepest column with whole columns before it.
+    private var endOffset: CGFloat = 0
+    private var columnStarts: [CGFloat] { columns.map(\.container.frame.minX) + (previewVisible ? [preview.frame.minX] : []) }
+
+    /// The folder you are in has the bright title, the ones on the way there step back.
+    private func markCurrent() {
+        let current = focusedColumn ?? columns.last
+        for column in columns { column.isCurrent = column === current }
+    }
+
+    /// Scrolling by hand comes to rest on a column, never halfway through one.
+    @objc private func settleScroll() {
+        let x = scrollView.contentView.bounds.minX
+        guard let nearest = (columnStarts.filter { $0 < endOffset } + [endOffset]).min(by: { abs($0 - x) < abs($1 - x) }) else { return }
+        scroll(to: nearest, animated: true)
     }
 
     /// Fades a pane in while it settles the last few points into place.
@@ -235,11 +263,12 @@ final class ColumnBrowserViewController: NSViewController, BrowserContent {
         layer.add(group, forKey: "slideIn")
     }
 
-    private func scrollToEnd(animated: Bool) {
+    private func scrollToEnd(animated: Bool) { scroll(to: endOffset, animated: animated) }
+
+    private func scroll(to x: CGFloat, animated: Bool) {
         let clip = scrollView.contentView
-        let maxX = max(0, strip.frame.width - clip.bounds.width)
-        guard abs(clip.bounds.origin.x - maxX) > 1 else { return }
-        let target = NSPoint(x: maxX, y: 0)
+        guard abs(clip.bounds.origin.x - x) > 0.5 else { return }
+        let target = NSPoint(x: x, y: 0)
         if animated && !Theme.reduceMotion {
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = Theme.motion
@@ -264,11 +293,14 @@ extension FileIndex {
 /// One folder column.
 final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegate, FileTableKeyHandler {
     let path: String
-    var width: CGFloat
+    /// What the tiling gave it, or what it was dragged to.
+    var width: CGFloat = 0
+    var customWidth: CGFloat?
+    var isCurrent = false { didSet { header.isCurrent = isCurrent } }
     weak var owner: ColumnBrowserViewController?
     let table = FileTableView()
     let container = NSView()
-    private let card = CardView()
+    private let edge = Rule()
     private let header = ColumnHeader()
     private let scroll: NSScrollView
     private let handle = ColumnResizeHandle()
@@ -276,10 +308,12 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
     private(set) var items: [FileItem] = []
     private var watcher: DirectoryWatcher?
     private var error: String?
+    /// Rows move when the folder changes or is sorted differently. As long as the same items stay selected, the
+    /// columns behind them stay open.
+    private var quiet = false
 
-    init(path: String, width: CGFloat) {
+    init(path: String) {
         self.path = path
-        self.width = width
         scroll = makeScrollView(for: table)
         super.init()
         let column = NSTableColumn(identifier: .init("name"))
@@ -298,10 +332,7 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
             guard let self else { return }
             self.owner?.host?.newItem(folder: folder, in: self.path)
         }
-        card.contentView.addSubview(header)
-        card.contentView.addSubview(scroll)
-        container.addSubview(card)
-        container.addSubview(handle)
+        for v in [scroll, header, edge, handle] as [NSView] { container.addSubview(v) }
         handle.onDrag = { [weak self] dx, all in
             guard let self else { return }
             self.owner?.resizeColumn(self, to: self.width + dx, all: all)
@@ -313,16 +344,13 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
         watcher = DirectoryWatcher(path: path) { [weak self] in self?.reload() }
     }
 
-    /// Card inset by half the gap on each side (so neighbours are a full gap apart) and the gap at the bottom.
+    /// Header, rows, and a hairline on the right where the next pane starts.
     @objc private func containerResized() {
-        let b = container.bounds
-        let gap = Theme.cardGap
-        // The container isn't flipped: the free gap is at the bottom.
-        card.frame = NSRect(x: gap / 2, y: gap, width: max(0, b.width - gap), height: max(0, b.height - gap))
-        let inner = card.contentView.bounds
-        header.frame = NSRect(x: 0, y: inner.height - ColumnHeader.height, width: inner.width, height: ColumnHeader.height)
-        scroll.frame = NSRect(x: 0, y: 0, width: inner.width, height: max(0, inner.height - ColumnHeader.height))
-        handle.frame = NSRect(x: b.width - gap, y: gap, width: gap, height: max(0, b.height - gap))
+        let b = container.bounds, inner = max(0, b.width - 1)
+        header.frame = NSRect(x: 0, y: b.height - ColumnHeader.height, width: inner, height: ColumnHeader.height)
+        scroll.frame = NSRect(x: 0, y: 0, width: inner, height: max(0, b.height - ColumnHeader.height))
+        edge.frame = NSRect(x: inner, y: 0, width: 1, height: b.height)
+        handle.frame = NSRect(x: b.width - 5, y: 0, width: 5, height: b.height)
     }
 
     @objc private func iconLoaded(_ note: Notification) {
@@ -347,6 +375,8 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
     func reload() {
         let selected = Set(selectedItems.map(\.path))
         let focusedRow = table.selectedRow
+        quiet = true
+        defer { quiet = false; if Set(selectedItems.map(\.path)) != selected { owner?.columnSelectionChanged(self) } }
         do { all = try DirectoryListing.load(path) } catch { all = [] }
         applyOptions(preserveSelection: false)
         let rows = IndexSet(items.indices.filter { selected.contains(items[$0].path) })
@@ -362,6 +392,12 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
     func applyOptions(preserveSelection: Bool = true) {
         let prefs = Preferences.shared
         let selected = preserveSelection ? Set(selectedItems.map(\.path)) : []
+        let wasQuiet = quiet
+        quiet = true
+        defer {
+            quiet = wasQuiet
+            if !quiet, preserveSelection, Set(selectedItems.map(\.path)) != selected { owner?.columnSelectionChanged(self) }
+        }
         let now = Date().timeIntervalSince1970
         items = prefs.sort.sorted(all.filter { prefs.filter.matches($0, browsing: true, now: now) || forcedVisible.contains($0.path) })
         table.emptyMessage = error ?? (all.isEmpty ? "empty" : items.isEmpty ? "filtered out" : nil)
@@ -436,7 +472,7 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SieveRowView() }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        owner?.columnSelectionChanged(self)
+        if !quiet { owner?.columnSelectionChanged(self) }
     }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? { items[row].url as NSURL }
@@ -478,7 +514,7 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
     func fileTableDidBecomeFirstResponder(_ table: NSTableView) { owner?.columnDidFocus(self) }
 }
 
-/// Invisible drag handle in the gap between two column cards. ⌥-drag resizes every column;
+/// Invisible drag handle on the hairline between two columns. ⌥-drag resizes every column;
 /// double-click fits the column to its longest name.
 final class ColumnResizeHandle: NSView {
     var onDrag: ((CGFloat, Bool) -> Void)?
@@ -499,13 +535,15 @@ final class ColumnResizeHandle: NSView {
     }
 }
 
-/// Card header of a column: the folder's name and how many items it shows (or "12 of 40" when filtered).
+/// Top of a column: the folder's name and how many items it shows (or "12 of 40" when filtered). Under the
+/// pointer the count makes room for "+".
 final class ColumnHeader: NSView {
-    static let height: CGFloat = 34
+    static let height: CGFloat = 36
     /// New folder (true) or new file (false) in this column's folder.
     var onNew: ((Bool) -> Void)?
     private let titleLabel = NSTextField(labelWithString: "")
-    private lazy var add = GlyphButton("plus", "New folder or file here", size: 11) { [weak self] in self?.showNewMenu() }
+    var isCurrent = false { didSet { titleLabel.textColor = isCurrent ? .labelColor : .secondaryLabelColor } }
+    private lazy var add = TextButton("+", "New folder or file here") { [weak self] in self?.showNewMenu() }
     private let detailLabel = NSTextField(labelWithString: "")
 
     var title: String {
@@ -520,7 +558,7 @@ final class ColumnHeader: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         titleLabel.font = Theme.headerFont
-        titleLabel.textColor = .labelColor
+        titleLabel.textColor = .secondaryLabelColor
         titleLabel.lineBreakMode = .byTruncatingMiddle
         detailLabel.font = Theme.smallFont
         detailLabel.textColor = .tertiaryLabelColor
@@ -528,7 +566,12 @@ final class ColumnHeader: NSView {
         addSubview(titleLabel)
         addSubview(detailLabel)
         addSubview(add)
+        add.isHidden = true
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
+
+    override func mouseEntered(with event: NSEvent) { add.isHidden = false; detailLabel.isHidden = true }
+    override func mouseExited(with event: NSEvent) { add.isHidden = true; detailLabel.isHidden = false }
 
     private func showNewMenu() {
         let menu = NSMenu()
@@ -550,13 +593,8 @@ final class ColumnHeader: NSView {
         super.setFrameSize(newSize)
         let dw = min(newSize.width * 0.4, ceil(detailLabel.intrinsicContentSize.width) + 2)
         let dh = Theme.lineHeight(Theme.smallFont), th = Theme.lineHeight(Theme.headerFont), edge = Theme.gutter
-        add.frame = NSRect(x: newSize.width - edge - 16, y: (newSize.height - 20) / 2, width: 20, height: 20)
-        detailLabel.frame = NSRect(x: add.frame.minX - dw - 6, y: (newSize.height - dh) / 2, width: dw, height: dh)
+        add.frame = NSRect(x: newSize.width - edge - 15, y: (newSize.height - 24) / 2, width: 22, height: 24)
+        detailLabel.frame = NSRect(x: newSize.width - edge - dw, y: (newSize.height - dh) / 2, width: dw, height: dh)
         titleLabel.frame = NSRect(x: edge, y: (newSize.height - th) / 2, width: max(0, detailLabel.frame.minX - edge - 8), height: th)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        Theme.cardBorder.setFill()
-        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
     }
 }
