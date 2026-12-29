@@ -122,6 +122,26 @@ check(fmCount == readerCount, "reader matches FileManager on home (\(readerCount
 let listing = try! DirectoryListing.load(root + "/Code")
 check(listing.first { $0.name == "App.app" }?.isPackage == true, "App.app is a package")
 
+// Packages: added up in the background, unknown until then.
+let app = listing.first { $0.name == "App.app" }!
+let plist = "Code/App.app/Contents/Info.plist"
+try! fm.createSymbolicLink(atPath: root + "/Code/App.app/Contents/loop", withDestinationPath: root)
+check(PackageSizes.measure(app.path) == Int64(plist.count), "package size adds up its files and follows no links")
+check(PackageSizes.measure(root + "/nope.app") == nil, "a package that can't be read has no size")
+check(app.knownSize == nil, "package size is unknown before it is measured")
+var small = FilterOptions(); small.size = .under1MB
+check(!small.matches(app, browsing: true), "an unknown size matches no size filter")
+PackageSizes.shared.request(listing, for: SortRule(key: .size), FilterOptions())
+let deadline = Date().addingTimeInterval(5)
+while app.knownSize == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+check(app.size == Int64(plist.count) && small.matches(app, browsing: true), "measured size is used by items and filters")
+
+// .DS_Store is Finder's business; other hidden files are listed.
+fm.createFile(atPath: root + "/notes/.DS_Store", contents: nil)
+fm.createFile(atPath: root + "/notes/.env", contents: nil)
+let notes = try! DirectoryListing.load(root + "/notes").map(\.name)
+check(!notes.contains(".DS_Store") && notes.contains(".env"), ".DS_Store is never listed: \(notes)")
+
 let index = FileIndex(roots: [root], exclusions: IndexExclusions(names: ["node_modules"], paths: []))
 index.build()
 func names(_ query: String, scope: String? = nil, filter: FilterOptions = FilterOptions()) -> [String] {
@@ -137,6 +157,8 @@ check(names("x.jpg", filter: showHidden) == ["x.jpg"], "hidden folders included 
 check(names("left-pad").isEmpty && names("node_modules") == ["node_modules"], "excluded folders are listed but not descended")
 check(names("info.plist").isEmpty, "packages are not descended")
 check(names("inv", scope: "Invoices/2024").sorted() == ["invoice-march.PDF"], "scoped search: \(names("inv", scope: "Invoices/2024"))")
+check(names("DS_Store", filter: showHidden).isEmpty && names(".env", filter: showHidden) == [".env"], ".DS_Store is not indexed")
+check(names("App.app", filter: small) == ["App.app"], "size filter in search knows measured packages")
 var pdfOnly = FilterOptions(); pdfOnly.categories = [.pdf]
 check(names("inv", filter: pdfOnly).sorted() == ["inv_2019.pdf", "invoice-march.PDF"], "kind filter in search")
 check(names("invoice").first == "invoice-march.PDF" || names("invoice").first == "Invoices", "best match first: \(names("invoice"))")

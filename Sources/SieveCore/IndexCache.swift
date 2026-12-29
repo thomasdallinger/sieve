@@ -8,7 +8,7 @@ import Foundation
 /// The file is untrusted input: every length is overflow-checked and every structural invariant is verified
 /// before the arrays are used. A file that fails any check is deleted and the index is rebuilt.
 extension FileIndex {
-    private static let magic: UInt32 = 0x5149_5833 // "QIX3"
+    private static let magic: UInt32 = 0x5149_5834 // "QIX4"
 
     /// Identifies the FSEvents database of the volume holding the first root; event ids are only meaningful
     /// against the same database (a restored or migrated disk starts a new one).

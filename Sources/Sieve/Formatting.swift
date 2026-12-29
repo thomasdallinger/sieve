@@ -28,6 +28,12 @@ enum Format {
 
     static func size(_ bytes: Int64) -> String { byteFormatter.string(fromByteCount: bytes) }
 
+    /// "—" for folders, and for packages until they are measured, which this starts (`PackageSizes.didChange`).
+    static func size(_ item: FileItem) -> String {
+        if item.isPackage { PackageSizes.shared.request(item.path, modified: item.modified) }
+        return item.knownSize.map { size($0) } ?? "—"
+    }
+
     /// "Today 14:02", "Yesterday 09:10", "3 Mar 2024".
     static func date(_ seconds: Double) -> String {
         guard seconds > 0 else { return "—" }

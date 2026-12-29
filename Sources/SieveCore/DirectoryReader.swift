@@ -19,6 +19,8 @@ public enum DirectoryReader {
         public let flags: UInt32
 
         public var isHidden: Bool { name.first == UInt8(ascii: ".") || flags & UInt32(UF_HIDDEN) != 0 }
+        /// `.DS_Store`, where Finder keeps the look of a folder. Like Finder, Sieve never lists it.
+        public var isFinderSettings: Bool { name.count == 9 && name.elementsEqual(".DS_Store".utf8) }
     }
 
     public struct ReadError: Error, CustomStringConvertible {

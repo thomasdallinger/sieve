@@ -6,6 +6,9 @@
 
 - `DirectoryReader` reads one folder with `getattrlistbulk(2)`: names, types, dates, flags and sizes come back
   in bulk. `DirectoryListing` turns them into `FileItem`s for the views.
+- `PackageSizes` adds up packages such as `.app` in the background and remembers the result; until then their size is
+  unknown ("—"). Photo and media libraries (macOS would ask for access) and packages that are only in iCloud (it would
+  download them) stay that way.
 - `FileIndex` is the filename index. Its storage is columnar: parallel arrays for parent, offsets, flags,
   size and mtime, plus two byte buffers holding original and folded names, with each folded name followed by
   a 0 byte. Invariants:

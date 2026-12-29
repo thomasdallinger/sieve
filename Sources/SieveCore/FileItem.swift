@@ -10,7 +10,11 @@ public final class FileItem: Hashable, @unchecked Sendable {
     public let isContainer: Bool
     public let isPackage: Bool
     public let isHidden: Bool
-    public let size: Int64
+    /// As read from disk; 0 for anything that is a directory.
+    private let fileSize: Int64
+    /// nil while nobody knows it: folders are never added up, packages only in the background.
+    public var knownSize: Int64? { isContainer ? nil : isPackage ? PackageSizes.shared.size(of: path) : fileSize }
+    public var size: Int64 { knownSize ?? 0 }
     public let created: Double
     public let modified: Double
     public let added: Double
@@ -27,7 +31,7 @@ public final class FileItem: Hashable, @unchecked Sendable {
         self.isContainer = isContainer
         self.isPackage = isPackage
         self.isHidden = isHidden
-        self.size = size
+        self.fileSize = size
         self.created = created
         self.modified = modified
         self.added = added
@@ -84,12 +88,13 @@ public final class FileItem: Hashable, @unchecked Sendable {
 }
 
 public enum DirectoryListing {
-    /// All entries of a directory, hidden ones included (the view decides whether to show them).
+    /// All entries of a directory, hidden ones included (the view decides whether to show them), without `.DS_Store`.
     public static func load(_ path: String) throws -> [FileItem] {
         var items: [FileItem] = []
         items.reserveCapacity(64)
         let base = path == "/" ? "" : path
         try DirectoryReader.scan(path) { raw in
+            if raw.isFinderSettings { return }
             let name = String(decoding: raw.name, as: UTF8.self)
             let full = base + "/" + name
             let ext = FileCategory.pathExtension(of: name)

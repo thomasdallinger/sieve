@@ -112,6 +112,7 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
         split.setHoldingPriority(.defaultLow + 1, forSubviewAt: 1)
         view = split
         NotificationCenter.default.addObserver(self, selector: #selector(indexChanged), name: IndexManager.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sizesChanged(_:)), name: PackageSizes.didChange, object: nil)
     }
 
     override func viewDidAppear() {
@@ -319,11 +320,21 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
         run(query.raw, folder: folder, keepAI: true)
     }
 
+    @objc private func sizesChanged(_ note: Notification) {
+        guard view.window != nil, let paths = note.object as? Set<String> else { return }
+        let prefs = Preferences.shared, idle = note.userInfo?["idle"] as? Bool == true
+        if idle, prefs.filter.size != .any { applyViewOptions(); return }
+        if idle, prefs.searchSort.key == .size { rebuildRows(); return }
+        let changed = IndexSet(rows.indices.filter { if case .hit(let h) = rows[$0] { return paths.contains(h.item.path) }; return false })
+        table.reloadData(forRowIndexes: changed, columnIndexes: [table.column(withIdentifier: .init("size"))])
+    }
+
     // MARK: Rows
 
     private func rebuildRows() {
         let selected = Set(selectedItems.map(\.path))
         let sort = Preferences.shared.searchSort
+        PackageSizes.shared.request((literal + related).map(\.item), for: sort, FilterOptions())
         func ordered(_ hits: [SearchHit]) -> [SearchHit] {
             guard sort.key != .relevance else { return hits }
             let byPath = Dictionary(hits.map { ($0.item.path, $0) }, uniquingKeysWith: { a, _ in a })
@@ -461,7 +472,7 @@ final class SearchResultsViewController: NSViewController, BrowserContent, NSTab
             switch id {
             case "where": field.stringValue = Format.displayPath(hit.item.parentPath); field.toolTip = hit.item.parentPath
             case "modified": field.stringValue = Format.date(hit.item.modified)
-            case "size": field.stringValue = hit.item.isContainer ? "—" : Format.size(hit.item.size)
+            case "size": field.stringValue = Format.size(hit.item)
             default: break
             }
             return cell

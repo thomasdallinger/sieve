@@ -52,6 +52,7 @@ final class PreviewPane: NSView {
             addSubview(v)
         }
         showPlaceholder()
+        NotificationCenter.default.addObserver(self, selector: #selector(sizesChanged(_:)), name: PackageSizes.didChange, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -129,7 +130,7 @@ final class PreviewPane: NSView {
                 showMedia(item)
             }
             title.stringValue = item.name
-            subtitle.stringValue = item.isContainer ? "folder" : "\(Format.kind(item)) · \(Format.size(item.size))"
+            showSummary()
             var rows: [(String, String)] = [
                 ("modified", Format.longDate(item.modified)),
                 ("created", Format.longDate(item.created)),
@@ -144,13 +145,30 @@ final class PreviewPane: NSView {
             iconView.image = Icons.image("stack", points: 52)
             iconView.contentTintColor = .tertiaryLabelColor
             title.stringValue = Format.count(items.count, "item")
+            showSummary()
+            setRows([])
+        }
+        needsLayout = true
+    }
+
+    /// The line below the name: kind and size, or what a selection of several adds up to.
+    private func showSummary() {
+        if items.count == 1, let item = items.first {
+            // A size that is still being added up is left out until it is there.
+            let size = Format.size(item)
+            subtitle.stringValue = item.isContainer ? "folder" : Format.kind(item) + (item.knownSize == nil ? "" : " · " + size)
+        } else {
+            for item in items where item.isPackage { PackageSizes.shared.request(item.path, modified: item.modified) }
             let bytes = items.reduce(Int64(0)) { $0 + $1.size }
             let folders = items.filter(\.isContainer).count
             subtitle.stringValue = [folders > 0 ? Format.count(folders, "folder") : nil, bytes > 0 ? Format.size(bytes) : nil]
                 .compactMap { $0 }.joined(separator: " · ")
-            setRows([])
         }
-        needsLayout = true
+    }
+
+    @objc private func sizesChanged(_ note: Notification) {
+        guard let paths = note.object as? Set<String>, items.contains(where: { paths.contains($0.path) }) else { return }
+        showSummary()
     }
 
     private func loadDimensions(_ item: FileItem, generation: Int, rows: [(String, String)]) {

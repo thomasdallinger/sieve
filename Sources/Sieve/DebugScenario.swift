@@ -7,7 +7,7 @@ import SieveCore
 ///     SIEVE_SCENARIO=steps.txt .build/debug/Sieve
 ///
 /// One command per line: `wait <s>`, `go <path>`, `search <text>`, `mode columns|list`, `key <name>`
-/// (down, up, left, right, return, space, escape), `select <path>`, `recents`, `filter <kind|none>`,
+/// (down, up, left, right, return, space, escape), `select <path>`, `recents`, `filter <kind|none>`, `sizefilter <any|over100MB|…>`,
 /// `sort <key>`, `action <selector>` (menu action, e.g. newFolder), `type <text>` (into the active text field),
 /// `appearance light|dark`, `fileviewer on|off` (Sieve as the default file viewer), `index <path>`, `bench <path>`,
 /// `dump`, `shot <file.png>` (renders the window in-process), `shotwin <title> <file.png>` (any window by title), `quit`.
@@ -43,6 +43,7 @@ enum DebugScenario {
             print("  NSFileViewer = \(DefaultFileViewer.current ?? "Finder") enabled \(DefaultFileViewer.isEnabled)")
         case "sort":
             if let key = SortKey(rawValue: arg) { Preferences.shared.sort.select(key) }
+        case "sizefilter": Preferences.shared.filter.size = SizeFilter(rawValue: arg) ?? .any
         case "searchsort":
             if let key = SortKey(rawValue: arg) { Preferences.shared.searchSort.select(key) }
         case "focus": controller?.current.focusContent()
@@ -102,6 +103,7 @@ enum DebugScenario {
             if xy.count == 2 { HoverTracker.scriptedPointer = NSPoint(x: xy[0], y: xy[1]) }
             if let c = controller {
                 for table in tables(in: c.window?.contentView) {
+                    (table.headerView as? SortHeaderView)?.hover(at: HoverTracker.scriptedPointer)
                     if let clip = table.enclosingScrollView?.contentView { NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip) }
                 }
                 reportHover(c)

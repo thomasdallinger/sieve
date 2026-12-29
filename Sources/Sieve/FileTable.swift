@@ -262,15 +262,53 @@ final class HeaderCell: NSTableHeaderCell {
         let style = NSMutableParagraphStyle()
         style.alignment = alignment
         style.lineBreakMode = .byTruncatingTail
-        let text = NSAttributedString(string: stringValue + (sorted ? " " + sortSymbol! : ""), attributes: [
-            .font: Theme.mono(10.5, .medium), .foregroundColor: sorted ? Theme.accentText : NSColor.secondaryLabelColor, .paragraphStyle: style])
+        let color: NSColor = sorted ? Theme.accentText : hoverSymbol != nil ? .labelColor : .secondaryLabelColor
+        let attributes: [NSAttributedString.Key: Any] = [.font: Theme.mono(10.5, .medium), .foregroundColor: color, .paragraphStyle: style]
+        let text = NSMutableAttributedString(string: stringValue, attributes: attributes)
+        if let symbol = sortSymbol ?? hoverSymbol {
+            // On the free side of the word, so the word stays where it is when the arrow appears.
+            let before = alignment == .right
+            let arrow = NSMutableAttributedString(string: before ? symbol + " " : " " + symbol, attributes: attributes)
+            if !sorted { arrow.addAttribute(.foregroundColor, value: NSColor.tertiaryLabelColor, range: NSRange(location: 0, length: arrow.length)) }
+            text.insert(arrow, at: before ? 0 : text.length)
+        }
         let height = ceil(text.size().height)
         text.draw(in: NSRect(x: cellFrame.minX + leading, y: cellFrame.midY - height / 2, width: max(0, cellFrame.width - leading - trailing), height: height))
     }
 
     /// "↑" or "↓" on the column that sorts.
     var sortSymbol: String?
+    /// The arrow a click would bring, while the pointer is on a column that doesn't sort yet.
+    var hoverSymbol: String?
     override func drawSortIndicator(withFrame cellFrame: NSRect, in controlView: NSView, ascending: Bool, priority: Int) {}
+}
+
+/// A header whose columns answer the pointer: the name gets brighter and shows, in soft grey, the arrow it would sort by.
+final class SortHeaderView: NSTableHeaderView {
+    /// The arrow for a column's first click.
+    var symbol: ((NSTableColumn) -> String?)?
+    private var hovered: NSTableColumn?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); hover(at: event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { super.mouseMoved(with: event); hover(at: event.locationInWindow) }
+    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); hover(at: nil) }
+
+    func hover(at pointer: NSPoint?) {
+        let index = pointer.map { convert($0, from: nil) }.map { visibleRect.contains($0) ? self.column(at: $0) : -1 } ?? -1
+        let column = index >= 0 ? tableView?.tableColumns[index] : nil
+        guard column !== hovered else { return }
+        (hovered?.headerCell as? HeaderCell)?.hoverSymbol = nil
+        hovered = column
+        if let column { (column.headerCell as? HeaderCell)?.hoverSymbol = symbol?(column) }
+        needsDisplay = true
+    }
 }
 
 /// Single-line secondary text cell (dates, sizes, kinds, locations), vertically centered with side padding.

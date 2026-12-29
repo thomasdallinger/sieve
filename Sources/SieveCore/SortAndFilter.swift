@@ -120,7 +120,10 @@ public enum SizeFilter: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    func matches(_ size: Int64) -> Bool {
+    /// A size nobody knows yet matches no limit.
+    func matches(_ size: Int64?) -> Bool {
+        if self == .any { return true }
+        guard let size else { return false }
         switch self {
         case .any: return true
         case .under1MB: return size < 1_000_000
@@ -160,6 +163,6 @@ public struct FilterOptions: Codable, Equatable, Sendable {
             return date.matches(item.modified, now: now)
         }
         if !categories.isEmpty && categories.isDisjoint(with: item.categories) { return false }
-        return date.matches(item.modified, now: now) && size.matches(item.size)
+        return date.matches(item.modified, now: now) && size.matches(item.knownSize)
     }
 }

@@ -341,6 +341,7 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
         container.postsFrameChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(containerResized), name: NSView.frameDidChangeNotification, object: container)
         NotificationCenter.default.addObserver(self, selector: #selector(iconLoaded(_:)), name: IconProvider.didLoad, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sizesChanged(_:)), name: PackageSizes.didChange, object: nil)
         watcher = DirectoryWatcher(path: path) { [weak self] in self?.reload() }
     }
 
@@ -357,6 +358,14 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
         guard let p = note.object as? String, (p as NSString).deletingLastPathComponent == path,
               let row = items.firstIndex(where: { $0.path == p }) else { return }
         table.reloadData(forRowIndexes: [row], columnIndexes: [0])
+    }
+
+    /// Columns show no sizes, but their order and filter can depend on them.
+    @objc private func sizesChanged(_ note: Notification) {
+        let prefs = Preferences.shared
+        guard prefs.sort.key == .size || prefs.filter.size != .any, note.userInfo?["idle"] as? Bool == true,
+              all.contains(where: \.isPackage) else { return }
+        applyOptions()
     }
 
     func load() {
@@ -398,6 +407,7 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
             quiet = wasQuiet
             if !quiet, preserveSelection, Set(selectedItems.map(\.path)) != selected { owner?.columnSelectionChanged(self) }
         }
+        PackageSizes.shared.request(all, for: prefs.sort, prefs.filter)
         let now = Date().timeIntervalSince1970
         items = prefs.sort.sorted(all.filter { prefs.filter.matches($0, browsing: true, now: now) || forcedVisible.contains($0.path) })
         table.emptyMessage = error ?? (all.isEmpty ? "empty" : items.isEmpty ? "filtered out" : nil)

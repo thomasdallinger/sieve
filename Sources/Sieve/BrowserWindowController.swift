@@ -79,6 +79,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         commandBar.onCancel = { [weak self] in self?.current.focusContent() }
         commandBar.onCreate = { [weak self] path, folder in self?.create(path, folder: folder) }
         NotificationCenter.default.addObserver(self, selector: #selector(indexDidChange), name: IndexManager.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sizesChanged(_:)), name: PackageSizes.didChange, object: nil)
         indexDidChange()
         observePreferences()
         window.setFrameAutosaveName("SieveBrowserWindow")
@@ -503,6 +504,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     }
 
     // MARK: Chrome
+
+    /// The status line adds up the selection.
+    @objc private func sizesChanged(_ note: Notification) {
+        guard let paths = note.object as? Set<String>, current.selectedItems.contains(where: { paths.contains($0.path) }) else { return }
+        updateChrome()
+    }
 
     private var chromeUpdateScheduled = false
 

@@ -91,7 +91,7 @@ If you delete Sieve while the setting is on, run `defaults delete -g NSFileViewe
 | ⌘J | View options: sort, filter, layout |
 | ⌥⌘0 | Clear all filters |
 | ⌘1 / ⌘2 | Columns / List |
-| ⇧⌘. | Show hidden files |
+| ⇧⌘. | Show hidden files (all but `.DS_Store`) |
 | ⌥⌘P, ⌃⌘S | Preview pane, sidebar |
 | ⇧⌘N, ⌥⌘N | New folder, new file |
 | ⌘D, ⌘⌫ | Duplicate, move to Trash (⌘Z undoes) |

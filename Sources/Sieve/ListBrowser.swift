@@ -30,6 +30,9 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
             outline.addTableColumn(column)
             if spec.id == "name" { outline.outlineTableColumn = column }
         }
+        let header = SortHeaderView(frame: outline.headerView?.frame ?? .zero)
+        header.symbol = { column in Self.columns.first { $0.id == column.identifier.rawValue }.map { $0.key.naturalAscending ? "↑" : "↓" } }
+        outline.headerView = header
         styleFileTable(outline)
         outline.usesAlternatingRowBackgroundColors = false
         outline.dataSource = self
@@ -54,6 +57,7 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
         split.setHoldingPriority(.defaultLow + 1, forSubviewAt: 1)
         view = split
         NotificationCenter.default.addObserver(self, selector: #selector(iconLoaded(_:)), name: IconProvider.didLoad, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sizesChanged(_:)), name: PackageSizes.didChange, object: nil)
     }
 
     override func viewDidAppear() {
@@ -122,6 +126,7 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
         } catch let e as DirectoryReader.ReadError {
             if path == directory { error = e.isPermissionDenied ? "no permission" : "can’t read this folder" }
         } catch {}
+        PackageSizes.shared.request(all, for: prefs.sort, prefs.filter)
         let now = Date().timeIntervalSince1970
         listings[path] = prefs.sort.sorted(all.filter { prefs.filter.matches($0, browsing: true, now: now) })
         if path == directory {
@@ -154,6 +159,14 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
         guard let p = note.object as? String, let item = findItem(p) else { return }
         let row = outline.row(forItem: item)
         if row >= 0 { outline.reloadData(forRowIndexes: [row], columnIndexes: [0]) }
+    }
+
+    @objc private func sizesChanged(_ note: Notification) {
+        guard view.window != nil, let paths = note.object as? Set<String> else { return }
+        let prefs = Preferences.shared
+        if prefs.sort.key == .size || prefs.filter.size != .any, note.userInfo?["idle"] as? Bool == true { refresh(); return }
+        let rows = IndexSet((0..<outline.numberOfRows).filter { (outline.item(atRow: $0) as? FileItem).map { paths.contains($0.path) } ?? false })
+        outline.reloadData(forRowIndexes: rows, columnIndexes: [outline.column(withIdentifier: .init("size"))])
     }
 
     // MARK: BrowserContent
@@ -230,7 +243,7 @@ final class ListBrowserViewController: NSViewController, BrowserContent, NSOutli
         switch id {
         case "modified": field.stringValue = Format.date(item.modified)
         case "added": field.stringValue = item.added > 0 ? Format.date(item.added) : "—"
-        case "size": field.stringValue = item.isContainer ? "—" : Format.size(item.size)
+        case "size": field.stringValue = Format.size(item)
         case "kind": field.stringValue = Format.kind(item)
         default: break
         }

@@ -195,6 +195,7 @@ public final class FileIndex: @unchecked Sendable {
 
     private func read(_ path: String, into batch: inout Batch) {
         try? DirectoryReader.scan(path) { raw in
+            if raw.isFinderSettings { return }
             var f: UInt8 = 0
             var name: String?
             switch raw.type {
@@ -603,6 +604,12 @@ public final class FileIndex: @unchecked Sendable {
                                         size: sb[e], modified: Double(mb[e]), now: now,
                                         name: UnsafeBufferPointer(rebasing: nb[Int(nsb[e])..<Int(nsb[e]) + Int(nlb[e])]),
                                         cache: &extCache) { continue }
+                        // Packages are not in the index with their size; it is measured on demand.
+                        if options.filter.size != .any, f & Flag.package != 0 {
+                            guard let path = unlockedEntry(Int32(e))?.path else { continue }
+                            PackageSizes.shared.request(path, modified: Double(mb[e]))
+                            if !options.filter.size.matches(PackageSizes.shared.size(of: path)) { continue }
+                        }
                         total += 1
                         let score = query.score(nameBuf, depth: depth, isDirectory: isContainer,
                                                 ageDays: (now - Double(mb[e])) / 86400)
@@ -626,7 +633,7 @@ public final class FileIndex: @unchecked Sendable {
                                now: Double, name: UnsafeBufferPointer<UInt8>, cache: inout [String: Set<FileCategory>]) -> Bool {
         if !filter.date.matches(modified, now: now) { return false }
         if isContainer { return filter.categories.isEmpty || filter.categories.contains(.folder) }
-        if !filter.size.matches(size) { return false }
+        if !isPackage && !filter.size.matches(size) { return false }
         guard !filter.categories.isEmpty else { return true }
         var dot = name.count - 1
         while dot > 0 && name[dot] != UInt8(ascii: ".") { dot -= 1 }

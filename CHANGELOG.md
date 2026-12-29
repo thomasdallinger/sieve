@@ -3,7 +3,10 @@
 ## Unreleased
 
 - **Layout switch in the top bar:** columns and list are one click apart. The one on screen is amber.
+- **Column names answer the pointer:** in the list, hovering one shows in soft grey the arrow it would sort by.
 - Changing the default view in Settings now applies to the open window right away.
+- `.DS_Store` files are never listed, not even with hidden files on. Finder does the same.
+- Fixed: apps and other packages show their real size instead of "Zero KB", and sort and filter by it. Sizes are added up in the background.
 - Fixed: rows no longer show through a gap above the headers of the list and search results.
 
 ## 1.0.0 (2026-12-29)
