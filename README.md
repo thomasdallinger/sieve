@@ -28,7 +28,7 @@ the full file name, puts what changed last on top, and has a command bar that ta
 - **Columns by default.** Folders tile the window edge to edge, always a whole number of them, each with its name and
   item count on top.
   Arrow keys move between panes, Return renames, Space peeks, ⌘↑ goes up a level.
-- **One line of controls.** Back, forward, the prompt, the current order, *new* and *find*, all as plain words.
+- **One line of controls.** Back, forward, the prompt, the current order, *new* and *find*, with icons drawn to match the type.
   Sorting, filters (kind, date, size), layout and hidden files share one card behind the order (⌘J). Active filters
   show up in the top bar until you clear them.
 - **Instant everywhere.** A live name index of your home folder and Applications loads in about 0.1 s and stays
