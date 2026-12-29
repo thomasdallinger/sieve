@@ -19,20 +19,6 @@ public enum FileCategory: String, CaseIterable, Codable, Sendable, Hashable {
         }
     }
 
-    public var symbol: String {
-        switch self {
-        case .folder: return "folder"
-        case .document: return "doc.text"
-        case .pdf: return "doc.richtext"
-        case .image: return "photo"
-        case .video: return "film"
-        case .audio: return "waveform"
-        case .archive: return "archivebox"
-        case .code: return "chevron.left.forwardslash.chevron.right"
-        case .app: return "app.dashed"
-        }
-    }
-
     private static let codeExtensions: Set<String> = [
         "swift", "m", "mm", "h", "hpp", "c", "cc", "cpp", "cs", "go", "rs", "java", "kt", "kts", "scala", "py", "rb",
         "php", "js", "mjs", "cjs", "ts", "tsx", "jsx", "svelte", "vue", "astro", "css", "scss", "sass", "less", "html",

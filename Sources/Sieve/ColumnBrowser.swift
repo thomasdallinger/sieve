@@ -543,7 +543,7 @@ final class ColumnHeader: NSView {
     var onNew: ((Bool) -> Void)?
     private let titleLabel = NSTextField(labelWithString: "")
     var isCurrent = false { didSet { titleLabel.textColor = isCurrent ? .labelColor : .secondaryLabelColor } }
-    private lazy var add = TextButton("+", "New folder or file here") { [weak self] in self?.showNewMenu() }
+    private lazy var add = TextButton("", "New folder or file here", icon: "plus") { [weak self] in self?.showNewMenu() }
     private let detailLabel = NSTextField(labelWithString: "")
 
     var title: String {
@@ -575,11 +575,11 @@ final class ColumnHeader: NSView {
 
     private func showNewMenu() {
         let menu = NSMenu()
-        for (title, symbol, tag) in [("New Folder", "folder.badge.plus", 1), ("New File", "doc.badge.plus", 0)] {
+        for (title, icon, tag) in [("New Folder", "folder", 1), ("New File", "file", 0)] {
             let item = NSMenuItem(title: title, action: #selector(newPicked(_:)), keyEquivalent: "")
             item.target = self
             item.tag = tag
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.image = Icons.image(icon)
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: add.frame.minX, y: add.frame.minY - 4), in: self)
@@ -593,7 +593,7 @@ final class ColumnHeader: NSView {
         super.setFrameSize(newSize)
         let dw = min(newSize.width * 0.4, ceil(detailLabel.intrinsicContentSize.width) + 2)
         let dh = Theme.lineHeight(Theme.smallFont), th = Theme.lineHeight(Theme.headerFont), edge = Theme.gutter
-        add.frame = NSRect(x: newSize.width - edge - 15, y: (newSize.height - 24) / 2, width: 22, height: 24)
+        add.frame = NSRect(x: newSize.width - edge - 21, y: (newSize.height - 24) / 2, width: 28, height: 24)
         detailLabel.frame = NSRect(x: newSize.width - edge - dw, y: (newSize.height - dh) / 2, width: dw, height: dh)
         titleLabel.frame = NSRect(x: edge, y: (newSize.height - th) / 2, width: max(0, detailLabel.frame.minX - edge - 8), height: th)
     }

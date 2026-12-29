@@ -84,7 +84,7 @@ final class FileCellView: NSTableCellView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         identifier = Self.identifier
-        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.imageScaling = .scaleProportionallyDown
         name.lineBreakMode = .byTruncatingMiddle
         name.cell?.truncatesLastVisibleLine = true
         name.delegate = self
@@ -93,7 +93,7 @@ final class FileCellView: NSTableCellView {
         accessory.alignment = .right
         accessory.lineBreakMode = .byTruncatingTail
         name.font = Theme.nameFont
-        chevron.image = IconProvider.glyph("chevron.right", points: 8)
+        chevron.image = Icons.image("chevron", points: 12)
         chevron.contentTintColor = .tertiaryLabelColor
         for v in [icon, name, accessory, chevron] as [NSView] { addSubview(v) }
         imageView = icon
@@ -132,7 +132,7 @@ final class FileCellView: NSTableCellView {
         icon.frame = NSRect(x: Theme.gutter - 1, y: (h - 18) / 2, width: 18, height: 18)
         var right = w - Theme.gutter
         if !chevron.isHidden {
-            chevron.frame = NSRect(x: right - 10, y: (h - 12) / 2, width: 10, height: 12)
+            chevron.frame = NSRect(x: right - 10, y: (h - 12) / 2, width: 12, height: 12)
             right -= 16
         }
         if !accessory.isHidden {
@@ -149,7 +149,7 @@ final class FileCellView: NSTableCellView {
             let emphasized = backgroundStyle == .emphasized
             tintIcon(emphasized: emphasized)
             if let item { icon.image = IconProvider.shared.icon(for: item, ink: emphasized) }
-            chevron.image = IconProvider.glyph("chevron.right", points: 8, ink: emphasized)
+            chevron.image = Icons.image("chevron", points: 12, ink: emphasized)
             accessory.textColor = emphasized ? Theme.onSelection.withAlphaComponent(0.75) : Theme.accentText
             if let item, !name.isEditable {
                 // Highlights read badly on the accent fill; plain ink text on selection.

@@ -100,7 +100,12 @@ enum DebugScenario {
             // hover <x> <y>: pointer in window coordinates; reports how many rows are lit.
             let xy = arg.split(separator: " ").compactMap { Double($0) }
             if xy.count == 2 { HoverTracker.scriptedPointer = NSPoint(x: xy[0], y: xy[1]) }
-            if let c = controller { reportHover(c) }
+            if let c = controller {
+                for table in tables(in: c.window?.contentView) {
+                    if let clip = table.enclosingScrollView?.contentView { NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip) }
+                }
+                reportHover(c)
+            }
         case "scroll":
             if let c = controller, let clip = tables(in: c.window?.contentView).last(where: { $0 is FileTableView && $0.numberOfRows > 20 })?.enclosingScrollView?.contentView {
                 clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + (Double(arg) ?? 100)))

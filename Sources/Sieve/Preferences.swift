@@ -6,7 +6,6 @@ enum ViewMode: String, CaseIterable {
     case columns, list
 
     var title: String { self == .columns ? "Columns" : "List" }
-    var symbol: String { self == .columns ? "rectangle.split.3x1" : "list.bullet" }
 }
 
 /// App-wide view options. Sorting and filtering are global on purpose: one rule everywhere, no per-folder

@@ -33,7 +33,7 @@ struct ViewPanel: View {
             rule
             line("only") {
                 ForEach(FileCategory.allCases, id: \.self) { category in
-                    Choice(category.title.lowercased(), isOn: prefs.filter.categories.contains(category)) { pick(category) }
+                    Choice(category.title.lowercased(), icon: category.rawValue, isOn: prefs.filter.categories.contains(category)) { pick(category) }
                         .help("⌘-click to combine kinds")
                 }
             }
@@ -51,7 +51,7 @@ struct ViewPanel: View {
             rule
             line("layout") {
                 ForEach(ViewMode.allCases, id: \.self) { mode in
-                    Choice(mode.title.lowercased(), isOn: prefs.viewMode == mode) { setLayout(mode) }
+                    Choice(mode.title.lowercased(), icon: mode.rawValue, isOn: prefs.viewMode == mode) { setLayout(mode) }
                 }
             }
             line("show") {
@@ -97,16 +97,19 @@ struct ViewPanel: View {
 
 private struct Choice: View {
     let title: String
+    let icon: String?
     let isOn: Bool
     let action: () -> Void
     @State private var hovering = false
 
-    init(_ title: String, isOn: Bool, action: @escaping () -> Void) { self.title = title; self.isOn = isOn; self.action = action }
+    init(_ title: String, icon: String? = nil, isOn: Bool, action: @escaping () -> Void) { self.title = title; self.icon = icon; self.isOn = isOn; self.action = action }
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .fixedSize()
+            HStack(spacing: 6) {
+                if let icon { Image(nsImage: Icons.image(icon, points: 14)).renderingMode(.template) }
+                Text(title).fixedSize()
+            }
                 .padding(.horizontal, 7)
                 .frame(height: 22)
                 .foregroundStyle(isOn ? Color(nsColor: Theme.accentText) : hovering ? Theme.swiftAccent : Color.primary.opacity(0.8))

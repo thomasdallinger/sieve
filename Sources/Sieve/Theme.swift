@@ -47,7 +47,7 @@ enum Theme {
 
     /// Phosphor amber: the prompt, folders, matches, active places. Darker on paper so it stays readable.
     static let accent = dynamic("SieveAccent", light: 0xA35F00, dark: 0xFFB224)
-    /// Folder glyphs: a fill can be brighter than text.
+    /// Folder icons: a shape can be brighter than text.
     static let folder = dynamic("SieveFolder", light: 0xE2950F, dark: 0xFFB224)
     /// Solid selection. Text on it is ink, like inverse video.
     static let selection = dynamic("SieveSelection", light: 0xFFB224, dark: 0xFFB224)

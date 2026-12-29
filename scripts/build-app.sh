@@ -22,12 +22,8 @@ cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
 ICNS=".build/AppIcon.icns"
 if [[ ! -f "$ICNS" || scripts/make-icon.swift -nt "$ICNS" ]]; then
   ICONSET=".build/AppIcon.iconset"
-  rm -rf "$ICONSET" && mkdir -p "$ICONSET"
-  swift scripts/make-icon.swift ".build/AppIcon-1024.png" >/dev/null
-  for s in 16 32 128 256 512; do
-    sips -z $s $s ".build/AppIcon-1024.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s*2)) $((s*2)) ".build/AppIcon-1024.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
-  done
+  rm -rf "$ICONSET"
+  swift scripts/make-icon.swift "$ICONSET" >/dev/null
   iconutil -c icns "$ICONSET" -o "$ICNS"
 fi
 cp "$ICNS" "$APP/Contents/Resources/AppIcon.icns"

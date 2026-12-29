@@ -477,13 +477,8 @@ private final class SuggestionList: NSView {
             let entry = match.entry, isFolder = entry.isDirectory && !entry.isPackage
             let item = FileItem(path: entry.path, name: entry.name, type: entry.isDirectory ? .directory : .file, isContainer: isFolder,
                                 isPackage: entry.isPackage, isHidden: false, size: entry.size, created: 0, modified: entry.modified, added: 0)
-            let glyph = IconProvider.glyph(IconProvider.symbol(for: item), points: 13)
-                .withSymbolConfiguration(.init(paletteColors: [on ? Theme.onSelection : isFolder ? Theme.folder : .secondaryLabelColor]))
-            if let glyph {
-                let s = glyph.size
-                glyph.draw(in: NSRect(x: edge + 10 - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height),
-                           from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            }
+            Icons.draw(IconProvider.glyph(for: item), in: NSRect(x: edge + 2, y: rect.midY - 8, width: 16, height: 16),
+                       color: on ? Theme.onSelection : isFolder ? Theme.folder : .secondaryLabelColor)
             let faint = on ? Theme.onSelection.withAlphaComponent(0.72) : NSColor.secondaryLabelColor
             let detail = plain([match.via.map { "≈ \($0)" }, Format.date(entry.modified)].compactMap { $0 }.joined(separator: "  "), Theme.smallFont, faint, .byTruncatingTail)
             let detailWidth = min(bounds.width * 0.4, ceil(detail.size().width) + 2), x = edge + 30

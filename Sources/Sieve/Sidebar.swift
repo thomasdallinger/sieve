@@ -2,7 +2,7 @@ import AppKit
 import SieveCore
 
 /// Sidebar: Pinned folders, Recent (what you opened today, in place of window tabs) and mounted Drives.
-/// Plain words; the prompt marks where you are. Files dropped on a place move there; folders dropped between the pinned ones are pinned.
+/// The place you are in is amber. Files dropped on a place move there; folders dropped between the pinned ones are pinned.
 final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     enum Entry: Equatable {
         case folder(String)
@@ -163,7 +163,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         cell.isRecent = if case .recent = node.entry { true } else { false }
         cell.isPinned = node.pinned
         cell.name = Self.title(for: path)
-        cell.isFolder = cell.isRecent && Self.isFolder(path)
+        cell.icon = cell.isRecent && !Self.isFolder(path) ? IconProvider.glyph(forFileAt: path) : Icons.name(forPlace: path)
         cell.toolTip = Format.displayPath(path)
         cell.onRemove = { [weak self] in self?.onRemoveRecent?(path) }
         cell.isSelected = outlineView.row(forItem: item) == outlineView.selectedRow
@@ -317,7 +317,7 @@ private final class SidebarHeader: NSTableCellView {
     override func layout() {
         super.layout()
         let line = Theme.lineHeight(Theme.smallFont)
-        label.frame = NSRect(x: SidebarCell.textX - 2, y: 6, width: max(0, bounds.width - 80), height: line)
+        label.frame = NSRect(x: SidebarCell.iconX - 1, y: 6, width: max(0, bounds.width - 80), height: line)
         if let button {
             let w = button.intrinsicContentSize.width
             button.frame = NSRect(x: bounds.width - w - 9, y: 6 + line / 2 - 12, width: w, height: 24)
@@ -325,29 +325,30 @@ private final class SidebarHeader: NSTableCellView {
     }
 }
 
-/// One place: its name, with ❯ in front when you are there. In Recent, folders end in "/", "*" marks what is kept
-/// and "×" shows under the pointer.
+/// One place: icon and name, amber when you are there. In Recent a pin marks what is kept; under the pointer it makes
+/// room for the remove button.
 final class SidebarCell: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("SidebarCell")
-    static let textX: CGFloat = 32
-    private let mark = NSTextField(labelWithString: "❯")
+    static let iconX: CGFloat = 17, textX: CGFloat = 41
+    private let iconView = NSImageView(), pin = NSImageView(image: Icons.image("pin", points: 12))
     private let label = NSTextField(labelWithString: "")
     var name = "" { didSet { updateLook() } }
-    var isFolder = false { didSet { updateLook() } }
+    var icon = "folder" { didSet { iconView.image = Icons.image(icon) } }
     var onRemove: (() -> Void)?
     var isRecent = false { didSet { needsLayout = true } }
-    var isPinned = false { didSet { updateLook() } }
+    var isPinned = false { didSet { needsLayout = true } }
     var isSelected = false { didSet { updateLook() } }
     var hovering = false { didSet { needsLayout = true } }
-    private lazy var remove = TextButton("×", "Remove from Recent (⌘W)") { [weak self] in self?.onRemove?() }
+    private lazy var remove = TextButton("", "Remove from Recent (⌘W)", icon: "close", trailing: true) { [weak self] in self?.onRemove?() }
 
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
-        mark.font = Theme.mono(11, .bold)
-        mark.textColor = Theme.accent
+        pin.contentTintColor = .tertiaryLabelColor
+        pin.toolTip = "Kept in Recent"
+        label.font = Theme.nameFont
         label.lineBreakMode = .byTruncatingMiddle
-        for v in [mark, label, remove] as [NSView] { addSubview(v) }
+        for v in [iconView, label, pin, remove] as [NSView] { addSubview(v) }
         textField = label
         updateLook()
     }
@@ -355,23 +356,21 @@ final class SidebarCell: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func updateLook() {
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingMiddle
-        let text = NSMutableAttributedString(string: name, attributes: [.foregroundColor: isSelected ? Theme.accentText : NSColor.labelColor])
-        text.append(NSAttributedString(string: (isFolder ? "/" : "") + (isPinned ? " *" : ""), attributes: [.foregroundColor: NSColor.tertiaryLabelColor]))
-        text.addAttributes([.font: Theme.nameFont, .paragraphStyle: style], range: NSRange(location: 0, length: text.length))
-        label.attributedStringValue = text
-        mark.isHidden = !isSelected
+        label.stringValue = name
+        label.textColor = isSelected ? Theme.accentText : .labelColor
+        iconView.contentTintColor = isSelected ? Theme.accent : .secondaryLabelColor
     }
 
     override func layout() {
         super.layout()
-        let h = bounds.height, line = Theme.lineHeight(Theme.nameFont), markLine = Theme.lineHeight(mark.font!)
-        let tools = isRecent && hovering
-        remove.isHidden = !tools
-        mark.frame = NSRect(x: 17, y: (h - markLine) / 2, width: 14, height: markLine)
-        remove.frame = NSRect(x: bounds.width - 32, y: (h - 24) / 2, width: 22, height: 24)
-        label.frame = NSRect(x: Self.textX - 2, y: (h - line) / 2, width: max(0, bounds.width - Self.textX - (tools ? 32 : 14)), height: line)
+        let h = bounds.height, line = Theme.lineHeight(Theme.nameFont)
+        let removable = isRecent && hovering, pinned = isRecent && isPinned && !hovering
+        remove.isHidden = !removable
+        pin.isHidden = !pinned
+        iconView.frame = NSRect(x: Self.iconX, y: (h - 16) / 2, width: 16, height: 16)
+        remove.frame = NSRect(x: bounds.width - 34, y: (h - 24) / 2, width: 24, height: 24)
+        pin.frame = NSRect(x: bounds.width - 28, y: (h - 12) / 2, width: 12, height: 12)
+        label.frame = NSRect(x: Self.textX - 2, y: (h - line) / 2, width: max(0, bounds.width - Self.textX - (removable || pinned ? 34 : 14)), height: line)
     }
 }
 

@@ -1,14 +1,14 @@
 import AppKit
 import SieveCore
 
-/// The one line on top, all of it type: back and forward, the prompt, how the content is ordered, new, find.
+/// The one line on top: back and forward, the prompt, how the content is ordered, new, find.
 /// Everything else about the view waits in the panel behind the order.
 final class TopBar: NSView {
-    let back = TextButton("←", "Back (⌘[)")
-    let forward = TextButton("→", "Forward (⌘])")
-    let filter = TextButton("", "Clear all filters (⌥⌘0)")
-    let view = TextButton("", "Sort, filter and layout (⌘J)")
-    let new = TextButton("new", "New folder (⇧⌘N) or file (⌥⌘N)")
+    let back = TextButton("", "Back (⌘[)", icon: "back")
+    let forward = TextButton("", "Forward (⌘])", icon: "forward")
+    let filter = TextButton("", "Clear all filters (⌥⌘0)", icon: "close", trailing: true)
+    let view = TextButton("", "Sort, filter and layout (⌘J)", icon: "sift")
+    let new = TextButton("", "New folder (⇧⌘N) or file (⌥⌘N)", icon: "plus")
     let find = FindField()
     let prompt: CommandBar
     private var width: NSLayoutConstraint!
@@ -44,29 +44,33 @@ final class TopBar: NSView {
     /// wish: a bar that insists on a width that doesn't fit disappears into the overflow menu.
     func fit(_ available: CGFloat) { if width.constant != available { width.constant = max(380, available) } }
 
-    /// "newest first ▾", and the active filters as one word group that clears them.
+    /// "newest first", and the active filters as one word group that clears them.
     func show(sort: SortRule, filter options: FilterOptions) {
-        view.title = sort.key.directionLabel(ascending: sort.ascending).lowercased() + " ▾"
+        view.title = sort.key.directionLabel(ascending: sort.ascending).lowercased()
         var parts = FileCategory.allCases.filter(options.categories.contains).map { $0.title.lowercased() }
         if parts.count > 2 { parts = ["\(parts.count) kinds"] }
         if options.date != .any { parts.append(options.date.title.lowercased()) }
         if options.size != .any { parts.append(options.size.title) }
-        filter.title = parts.joined(separator: ", ") + " ×"
+        filter.title = parts.joined(separator: ", ")
         filter.isHidden = parts.isEmpty
     }
 }
 
-/// A word (or a sign) you can click. Amber under the pointer.
+/// A word, an icon or both that you can click. Amber under the pointer.
 final class TextButton: NSButton {
     var tone: NSColor = .secondaryLabelColor { didSet { updateLook() } }
     var onPress: (() -> Void)?
     private var hovering = false { didSet { updateLook() } }
+    private var imageEdge = NSControl.ImagePosition.imageLeading
 
-    init(_ title: String, _ help: String, onPress: (() -> Void)? = nil) {
+    init(_ title: String, _ help: String, icon: String? = nil, trailing: Bool = false, onPress: (() -> Void)? = nil) {
         super.init(frame: .zero)
         self.onPress = onPress
         isBordered = false
         font = Theme.nameFont
+        if let icon { image = Icons.image(icon, points: trailing ? 12 : 16) }
+        imageHugsTitle = true
+        imageEdge = trailing ? .imageTrailing : .imageLeading
         self.title = title
         toolTip = help
         setAccessibilityLabel(help)
@@ -84,26 +88,36 @@ final class TextButton: NSButton {
     override var font: NSFont? { didSet { updateLook() } }
     override var isEnabled: Bool { didSet { updateLook() } }
     override var isHidden: Bool { didSet { if isHidden { hovering = false } } }
-    override var intrinsicContentSize: NSSize { NSSize(width: ceil(attributedTitle.size().width) + 14, height: 24) }
+    override var intrinsicContentSize: NSSize {
+        let text = title.isEmpty ? 0 : ceil(attributedTitle.size().width)
+        return NSSize(width: text + (image?.size.width ?? 0) + (image != nil && text > 0 ? 2 : 0) + (text > 0 ? 14 : 12), height: 24)
+    }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
 
     private func updateLook() {
         let style = NSMutableParagraphStyle()
         style.alignment = .center
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: font ?? Theme.nameFont, .paragraphStyle: style,
-            .foregroundColor: !isEnabled ? .quaternaryLabelColor : hovering ? Theme.accent : tone])
+        let color: NSColor = !isEnabled ? .quaternaryLabelColor : hovering ? Theme.accent : tone
+        imagePosition = image == nil ? .noImage : title.isEmpty ? .imageOnly : imageEdge
+        contentTintColor = color
+        let text = NSMutableAttributedString(string: title, attributes: [
+            .font: font ?? Theme.nameFont, .paragraphStyle: style, .foregroundColor: color])
+        // AppKit sets the icon right against the word; a small space keeps them apart.
+        if image != nil, !title.isEmpty {
+            text.insert(NSAttributedString(string: " ", attributes: [.font: Theme.mono(7), .paragraphStyle: style]), at: imageEdge == .imageTrailing ? text.length : 0)
+        }
+        attributedTitle = text
         invalidateIntrinsicContentSize()
     }
 }
 
-/// "/ find in Documents": a line to type on, without a box. As wide as its words until it is used, then the sign
+/// "find in Documents": a line to type on, without a box. As wide as its words until it is used, then the lens
 /// turns amber and there is room to type.
 final class FindField: NSView {
     let field = Field()
-    private let sign = NSTextField(labelWithString: "/")
-    private lazy var clear = TextButton("×", "Clear (esc)") { [weak self] in self?.onClear?() }
+    private let sign = NSImageView(image: Icons.image("find"))
+    private lazy var clear = TextButton("", "Clear (esc)", icon: "close") { [weak self] in self?.onClear?() }
     var onClear: (() -> Void)?
     private var width: NSLayoutConstraint!
 
@@ -118,8 +132,6 @@ final class FindField: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        sign.font = Theme.mono(13, .bold)
-        sign.textColor = .tertiaryLabelColor
         field.font = Theme.nameFont
         field.isBordered = false
         field.drawsBackground = false
@@ -133,7 +145,7 @@ final class FindField: NSView {
         width = widthAnchor.constraint(equalToConstant: 120)
         NSLayoutConstraint.activate([
             width, heightAnchor.constraint(equalToConstant: 28),
-            sign.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
+            sign.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             field.leadingAnchor.constraint(equalTo: sign.trailingAnchor, constant: 5),
             field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
             clear.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -158,13 +170,13 @@ final class FindField: NSView {
     func update(focused: Bool) {
         clear.isHidden = field.stringValue.isEmpty
         inUse = focused || !field.stringValue.isEmpty
-        sign.textColor = inUse ? Theme.accent : .tertiaryLabelColor
+        sign.contentTintColor = inUse ? Theme.accent : .secondaryLabelColor
         fit()
     }
 
     private var inUse = false
     private func fit() {
-        let words = ceil(field.placeholderAttributedString?.size().width ?? 80) + 30
-        width.constant = inUse ? 220 : min(180, words)
+        let words = ceil(field.placeholderAttributedString?.size().width ?? 80) + 40
+        width.constant = inUse ? 220 : min(190, words)
     }
 }

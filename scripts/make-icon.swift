@@ -1,52 +1,40 @@
-// Renders the app icon (1024×1024 PNG). Usage: swift scripts/make-icon.swift <out.png>
-// An S drawn in one zigzag. Its lower part is a prompt: ❯
+// Renders the app icon at every size macOS wants. Usage: swift scripts/make-icon.swift <out.iconset>
+// A folder that is also a magnifier: its hole is the lens, the handle grows out of its corner.
 import AppKit
 
-let size: CGFloat = 1024
-let out = CommandLine.arguments.dropFirst().first ?? "AppIcon-1024.png"
-let space = CGColorSpace(name: CGColorSpace.sRGB)!
-let ctx = CGContext(data: nil, width: Int(size), height: Int(size), bitsPerComponent: 8, bytesPerRow: 0,
-                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
-    CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: a)
+// Edges sit on multiples of 64, which are whole pixels at 16 px (the tile follows the macOS icon grid instead).
+let svg = """
+<svg xmlns='http://www.w3.org/2000/svg' width='1024' height='1024' viewBox='0 0 1024 1024'>
+  <defs>
+    <linearGradient id='tile' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#303237'/><stop offset='1' stop-color='#151618'/></linearGradient>
+    <linearGradient id='amber' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#FFC24A'/><stop offset='1' stop-color='#FFA50F'/></linearGradient>
+  </defs>
+  <rect x='100' y='100' width='824' height='824' rx='185' fill='url(#tile)'/>
+  <path d='M716 652L792 728' stroke='#FFA50F' stroke-width='116' stroke-linecap='round'/>
+  <path fill='url(#amber)' fill-rule='evenodd' d='M240 192H396Q418 192 433 208L481 256H720Q768 256 768 304V656Q768 704 720 704H240Q192 704 192 656V240Q192 192 240 192ZM480 384A120 120 0 1 0 480 624A120 120 0 1 0 480 384Z'/>
+</svg>
+"""
+let icon = NSImage(data: Data(svg.utf8))!
+let folder = CommandLine.arguments.dropFirst().first ?? "AppIcon.iconset"
+try! FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+
+// Every size is drawn from the vector, so small ones stay sharp.
+for points in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+        let pixels = points * scale
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            .retagging(with: .sRGB)!
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let shadow = NSShadow(), unit = CGFloat(pixels) / 1024
+        shadow.shadowColor = NSColor(white: 0, alpha: 0.3)
+        shadow.shadowOffset = NSSize(width: 0, height: -10 * unit)
+        shadow.shadowBlurRadius = 24 * unit
+        shadow.set()
+        icon.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
+        NSGraphicsContext.current?.flushGraphics()
+        let name = "icon_\(points)x\(points)\(scale == 2 ? "@2x" : "").png"
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
+    }
 }
-
-// macOS icon grid: an 824 pt rounded square centred on the 1024 canvas.
-let tile = CGRect(x: 100, y: 100, width: 824, height: 824)
-let tilePath = CGPath(roundedRect: tile, cornerWidth: 185, cornerHeight: 185, transform: nil)
-
-ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: rgb(0x000000, 0.3))
-ctx.addPath(tilePath)
-ctx.setFillColor(rgb(0xFFB224))
-ctx.fillPath()
-ctx.restoreGState()
-
-ctx.addPath(tilePath)
-ctx.clip()
-let fill = CGGradient(colorsSpace: space, colors: [rgb(0xFFC44D), rgb(0xF79C00)] as CFArray, locations: [0, 1])!
-ctx.drawLinearGradient(fill, start: CGPoint(x: tile.midX, y: tile.maxY), end: CGPoint(x: tile.midX, y: tile.minY), options: [])
-
-// The zigzag, from the top right to the bottom left.
-let left: CGFloat = 356, right: CGFloat = 668, weight: CGFloat = 100, gap: CGFloat = 30
-let corners = [CGPoint(x: right, y: 755), CGPoint(x: left, y: 593), CGPoint(x: right, y: 431), CGPoint(x: left, y: 269)]
-ctx.setLineCap(.round)
-ctx.setLineJoin(.round)
-func stroke(_ points: ArraySlice<CGPoint>, width: CGFloat, _ color: CGColor) {
-    ctx.addLines(between: Array(points))
-    ctx.setLineWidth(width)
-    ctx.setStrokeColor(color)
-    ctx.strokePath()
-}
-// The upper stroke is cut along the prompt, so the tile shows between the two.
-ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-stroke(corners[0...1], width: weight, rgb(0xFFF8E8))
-ctx.setBlendMode(.clear)
-stroke(corners[1...3], width: weight + gap * 2, rgb(0x000000))
-ctx.setBlendMode(.normal)
-stroke(corners[1...3], width: weight, rgb(0x1A1203))
-ctx.endTransparencyLayer()
-
-let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
-try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
-print("wrote \(out)")
+print("wrote \(folder)")

@@ -20,21 +20,23 @@ app: one monospaced typeface, tiled panes, and one amber signal that always mean
 
 ## Signature elements
 
-- **Words, not icons.** Controls are lowercase words and plain signs (`←`, `×`, `+`, `/`) in the same type as the file
-  names. Glyphs are kept for files, where they tell kinds apart.
-- **Prompt.** An amber `❯` marks where you are, in the top bar and in the sidebar. The bar shows breadcrumbs, which
+- **Icons drawn like type.** One custom SVG set (`Sources/Sieve/Icons.swift`) on a 16-unit grid: a 1.25 pt line close
+  to the stems of the typeface, square ends, sharp corners, no shading. Icons stand for places, kinds of files and the
+  few actions everybody knows (back, new, find); everything else is a lowercase word.
+- **Prompt.** An amber `❯` starts the top bar. The bar shows breadcrumbs, which
   also accept drops; ⌘L turns it into a line that takes paths, commands and descriptions.
-- **Find.** `/ find in …` sits at the end of the same line and only grows when it is used.
+- **Find.** `find in …` sits at the end of the same line and only grows when it is used.
 - **Tiled panes.** Panes share one surface and touch, with a hairline between them. Columns divide the window evenly and
   scrolling rests on a column, so none is ever cut at the edge. The folder you are in has the bright title.
 - **View card.** Sort, filter, layout and what to show, one line each, as choices between words (⌘J).
 - **Inverse selection.** Solid amber with ink text marks where the keyboard is. An amber tint marks the trail of
   folders that led there, and drop targets.
-- **Glyphs.** Folders and files are one-colour glyphs by kind. Apps and drives keep their own icon in lists.
-- **Sidebar.** Plain names under `pinned`, `recent` and `drives`. In Recent, folders end in `/` and `*` marks what is
-  kept.
+- **Kinds.** Folders are amber, files grey, each kind with its own icon. Apps and drives keep their real icon in lists.
+- **Sidebar.** Icon and name under `pinned`, `recent` and `drives`; the place you are in is amber. In Recent a pin marks
+  what is kept.
 - **Status line.** Counts on the left, free space on the right. The index only shows while it is being built.
-- **Icon.** An S in one zigzag stroke on amber. Its lower part is the prompt, `❯`.
+- **App icon.** An amber folder on near-black that is also a magnifier: its hole is the lens, the handle grows out of
+  its corner. One shape, so it still reads at 16 px.
 
 ## Tokens
 
@@ -43,7 +45,7 @@ Defined in `Sources/Sieve/Theme.swift`.
 | Role | Light | Dark | Use |
 |---|---|---|---|
 | Accent | `#A35F00` | `#FFB224` | prompt, matches, active places |
-| Folder | `#E2950F` | `#FFB224` | folder glyphs |
+| Folder | `#E2950F` | `#FFB224` | folder icons |
 | Selection | `#FFB224` | `#FFB224` | focused row, with `#1A1203` text |
 | Accent tint | `#E69100` at 20 % | `#FFB224` at 15 % | selection trail, match highlight, drop targets |
 | Accent text | `#7D4800` | `#FFC95C` | text on the tint |

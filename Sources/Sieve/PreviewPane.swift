@@ -123,7 +123,7 @@ final class PreviewPane: NSView {
             iconView.isHidden = !item.isContainer
             if item.isContainer {
                 clearMedia()
-                iconView.image = IconProvider.glyph("folder.fill", points: 56)
+                iconView.image = Icons.image("folder", points: 56)
                 iconView.contentTintColor = Theme.folder
             } else {
                 showMedia(item)
@@ -141,7 +141,7 @@ final class PreviewPane: NSView {
         } else {
             clearMedia()
             iconView.isHidden = false
-            iconView.image = IconProvider.glyph("square.stack.3d.up", points: 52)
+            iconView.image = Icons.image("stack", points: 52)
             iconView.contentTintColor = .tertiaryLabelColor
             title.stringValue = Format.count(items.count, "item")
             let bytes = items.reduce(Int64(0)) { $0 + $1.size }

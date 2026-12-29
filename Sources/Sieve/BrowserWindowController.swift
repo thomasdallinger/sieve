@@ -241,10 +241,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
 
     private func showNewMenu() {
         let menu = NSMenu()
-        for (title, action, mods) in [("New Folder", #selector(newFolder(_:)), NSEvent.ModifierFlags([.command, .shift])),
-                                      ("New File", #selector(newFile(_:)), NSEvent.ModifierFlags([.command, .option]))] {
+        for (title, icon, action, mods) in [("New Folder", "folder", #selector(newFolder(_:)), NSEvent.ModifierFlags([.command, .shift])),
+                                            ("New File", "file", #selector(newFile(_:)), NSEvent.ModifierFlags([.command, .option]))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "n")
             item.keyEquivalentModifierMask = mods
+            item.image = Icons.image(icon)
             item.target = self
             menu.addItem(item)
         }
