@@ -106,6 +106,17 @@ enum DebugScenario {
                 }
                 reportHover(c)
             }
+        case "hoverbar":
+            // hoverbar <times>: moves in and out of the top bar's words; their size must stay the same.
+            for button in [controller?.topBar.view, controller?.topBar.filter].compactMap({ $0 }) {
+                let before = button.intrinsicContentSize.width
+                for _ in 0..<(Int(arg) ?? 10) {
+                    if let e = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil) {
+                        button.mouseEntered(with: e); button.mouseExited(with: e)
+                    }
+                }
+                print("  \(button.title): \(before) → \(button.intrinsicContentSize.width)")
+            }
         case "scroll":
             if let c = controller, let clip = tables(in: c.window?.contentView).last(where: { $0 is FileTableView && $0.numberOfRows > 20 })?.enclosingScrollView?.contentView {
                 clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + (Double(arg) ?? 100)))

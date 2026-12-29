@@ -6,12 +6,12 @@ import AppKit
 let svg = """
 <svg xmlns='http://www.w3.org/2000/svg' width='1024' height='1024' viewBox='0 0 1024 1024'>
   <defs>
-    <linearGradient id='tile' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#303237'/><stop offset='1' stop-color='#151618'/></linearGradient>
-    <linearGradient id='amber' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#FFC24A'/><stop offset='1' stop-color='#FFA50F'/></linearGradient>
+    <linearGradient id='tile' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#41444C'/><stop offset='1' stop-color='#0E0F11'/></linearGradient>
+    <linearGradient id='amber' gradientUnits='userSpaceOnUse' x1='300' y1='256' x2='700' y2='750'><stop offset='0' stop-color='#FFD978'/><stop offset='0.5' stop-color='#FFB224'/><stop offset='1' stop-color='#F78A00'/></linearGradient>
   </defs>
   <rect x='100' y='100' width='824' height='824' rx='185' fill='url(#tile)'/>
-  <path d='M716 652L792 728' stroke='#FFA50F' stroke-width='116' stroke-linecap='round'/>
-  <path fill='url(#amber)' fill-rule='evenodd' d='M240 192H396Q418 192 433 208L481 256H720Q768 256 768 304V656Q768 704 720 704H240Q192 704 192 656V240Q192 192 240 192ZM480 384A120 120 0 1 0 480 624A120 120 0 1 0 480 384Z'/>
+  <path d='M660 620L744 704' stroke='url(#amber)' stroke-width='92' stroke-linecap='round'/>
+  <path fill='url(#amber)' fill-rule='evenodd' d='M294 256H416Q434 256 446 268L498 320H666Q704 320 704 358V602Q704 640 666 640H294Q256 640 256 602V294Q256 256 294 256ZM480 386A94 94 0 1 0 480 574A94 94 0 1 0 480 386Z'/>
 </svg>
 """
 let icon = NSImage(data: Data(svg.utf8))!

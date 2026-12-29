@@ -84,7 +84,10 @@ final class TextButton: NSButton {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func pressed() { onPress?() }
-    override var title: String { didSet { updateLook() } }
+    /// Kept apart from what is drawn, which has a space next to the icon. Reading the title back from the button
+    /// would add one more space on every redraw.
+    private var word = ""
+    override var title: String { get { word } set { word = newValue; updateLook() } }
     override var font: NSFont? { didSet { updateLook() } }
     override var isEnabled: Bool { didSet { updateLook() } }
     override var isHidden: Bool { didSet { if isHidden { hovering = false } } }
