@@ -21,23 +21,24 @@ the full file name, puts what changed last on top, and has a command bar that ta
   [Ollama](https://ollama.com) suggests more. Those words go through the same literal filter, and each row shows
   which word it matched. Nothing leaves your Mac.
 - **Newest first.** Files and folders are sorted together by date modified, so what you just worked on is on top.
-  Any other order is one click away and phrased in words, and one rule applies everywhere. *Folders first* is an option.
-- **Recent instead of tabs.** Folders you open line up in the sidebar. Clicking one doesn't shuffle the list, ⌃Tab
-  steps through it, ⌘W removes an entry, and a pin keeps it. The rest clears overnight.
+  Any other order is one click away and phrased in words, and one rule applies everywhere. *Folders on top* is an option.
+- **Recent instead of tabs.** Folders and files you open line up in the sidebar. Clicking one doesn't shuffle the
+  list, ⌃Tab steps through it, ⌘W removes an entry, and a pin keeps it. The rest clears overnight.
 - **Full names, always.** Extensions are part of the name and always shown, drawn in a quieter tone.
 - **Columns by default.** Folders tile the window edge to edge, always a whole number of them, each with its name and
-  item count on top.
-  Arrow keys move between panes, Return renames, Space peeks, ⌘↑ goes up a level.
-- **One line of controls.** Back, forward, the prompt, the current order, *new* and *find*, with icons drawn to match the type.
-  Sorting, filters (kind, date, size), layout and hidden files share one card behind the order (⌘J). Active filters
-  show up in the top bar until you clear them.
+  item count on top. Arrow keys move between panes, Return renames, Space peeks, ⌘↑ goes up a level.
+- **One line of controls.** Back, forward, the prompt, the current order, *new* and *find*. Sorting,
+  filters (kind, date, size), layout and hidden files share one card behind the order (⌘J). Active filters show up in
+  the top bar until you clear them.
+- **A terminal look, without the terminal.** Monospaced type, one amber accent and a custom icon set drawn to match,
+  in dark and light.
 - **Instant everywhere.** A live name index of your home folder and Applications loads in about 0.1 s and stays
   current through FSEvents. Folders are read with `getattrlistbulk`, many entries per system call.
 
 Also included:
 - a list view with sortable headers
 - a preview pane; video and audio wait for you to press play
-- new folders and files from the menu, the column headers or the command bar, ready to be named
+- new folders and files from the menu, the top bar, the column headers or the command bar, ready to be named
 - drag & drop between columns, onto sidebar places and onto breadcrumbs
 - undo for rename, move, copy and trash
 - recently modified files, and search scopes with live counts
@@ -87,9 +88,10 @@ If you delete Sieve while the setting is on, run `defaults delete -g NSFileViewe
 | ⌃Tab, ⌃⇧Tab | Next, previous folder in Recent |
 | ⌘W, ⇧⌘W | Remove from Recent, close window |
 | ⌘J | View options: sort, filter, layout |
+| ⌥⌘0 | Clear all filters |
 | ⌘1 / ⌘2 | Columns / List |
 | ⇧⌘. | Show hidden files |
-| ⌥⌘P | Preview pane |
+| ⌥⌘P, ⌃⌘S | Preview pane, sidebar |
 | ⇧⌘N, ⌥⌘N | New folder, new file |
 | ⌘D, ⌘⌫ | Duplicate, move to Trash (⌘Z undoes) |
 | ⌘C, ⌘V, ⌥⌘V | Copy, paste, move here |
@@ -117,8 +119,8 @@ docs/                development notes and the reasoning behind Sieve
 ```
 
 See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for architecture, checks, benchmarks and the scripted UI runner,
-[DESIGN.md](DESIGN.md) for the visual language, and [docs/WHY-SIEVE.md](docs/WHY-SIEVE.md) for the problems Sieve
-sets out to solve.
+[DESIGN.md](DESIGN.md) for the visual language, [docs/WHY-SIEVE.md](docs/WHY-SIEVE.md) for the problems Sieve sets out
+to solve, and [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## License
 
