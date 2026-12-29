@@ -314,12 +314,12 @@ final class DirectoryColumn: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     init(path: String) {
         self.path = path
+        table.headerView = nil
         scroll = makeScrollView(for: table)
         super.init()
         let column = NSTableColumn(identifier: .init("name"))
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
-        table.headerView = nil
         styleFileTable(table)
         table.dataSource = self
         table.delegate = self

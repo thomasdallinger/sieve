@@ -91,7 +91,7 @@ enum DebugScenario {
             if let c = controller {
                 func x(_ v: NSView) -> String { let r = v.convert(v.bounds, to: nil); return String(format: "%.1f…%.1f", r.minX, r.maxX) }
                 print("  window \(c.window?.frame.width ?? 0) content \(x(c.current.view)) top bar \(x(c.topBar)) y \(c.topBar.convert(c.topBar.bounds, to: nil).midY)")
-                for (name, v) in [("back", c.topBar.back), ("filter", c.topBar.filter), ("view", c.topBar.view), ("find", c.topBar.find)] as [(String, NSView)] where !v.isHidden { print("  \(name) \(x(v))") }
+                for (name, v) in [("back", c.topBar.back), ("filter", c.topBar.filter), ("view", c.topBar.view), ("columns", c.topBar.columns), ("list", c.topBar.list), ("find", c.topBar.find)] as [(String, NSView)] where !v.isHidden { print("  \(name) \(x(v))") }
                 print("  card open \(c.viewCardWindow != nil) filter active \(Preferences.shared.filter.isActive)")
                 print("  fitting \(c.topBar.fittingSize) frame \(c.topBar.frame) visible \(c.window?.toolbar?.visibleItems?.map(\.itemIdentifier.rawValue) ?? [])")
                 for column in c.columns.columns { print("  \(SidebarViewController.title(for: column.path)): \(x(column.container))") }
@@ -118,7 +118,7 @@ enum DebugScenario {
                 print("  \(button.title): \(before) → \(button.intrinsicContentSize.width)")
             }
         case "scroll":
-            if let c = controller, let clip = tables(in: c.window?.contentView).last(where: { $0 is FileTableView && $0.numberOfRows > 20 })?.enclosingScrollView?.contentView {
+            if let c = controller, let clip = tables(in: c.window?.contentView).last(where: { ($0 is FileTableView || $0 is FileOutlineView) && $0.numberOfRows > 20 })?.enclosingScrollView?.contentView {
                 clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + (Double(arg) ?? 100)))
                 reportHover(c)
             }

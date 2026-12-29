@@ -168,6 +168,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
                 self.updateChrome()
             }
         }.store(in: &subscriptions)
+        prefs.$viewMode.dropFirst().removeDuplicates().sink { [weak self] mode in
+            DispatchQueue.main.async { if let self, self.layout != mode { self.setViewMode(mode, focus: false) } }
+        }.store(in: &subscriptions)
         prefs.$showPreview.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.list.updatePreviewVisibility(); self?.search.updatePreviewVisibility() }
         }.store(in: &subscriptions)
@@ -187,6 +190,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         topBar.forward.onPress = { [weak self] in self?.goForward(nil) }
         topBar.filter.onPress = { Preferences.shared.filter.clear() }
         topBar.view.onPress = { [weak self] in self?.showViewOptions(nil) }
+        topBar.columns.onPress = { [weak self] in self?.setViewMode(.columns, focus: true) }
+        topBar.list.onPress = { [weak self] in self?.setViewMode(.list, focus: true) }
         topBar.new.onPress = { [weak self] in self?.showNewMenu() }
         topBar.find.field.delegate = self
         topBar.find.onClear = { [weak self] in self?.setSearchText(""); self?.current.focusContent() }
@@ -222,6 +227,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
     private func updateTopBar() {
         topBar.back.isEnabled = !back.isEmpty || isSearching
         topBar.forward.isEnabled = !forward.isEmpty
+        topBar.show(layout: layout, canSwitch: !isSearching && !showingRecents)
         let prefs = Preferences.shared
         topBar.show(sort: isSearching && !showingRecents ? prefs.searchSort : prefs.sort, filter: prefs.filter)
     }
@@ -374,8 +380,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Brows
         }
     }
 
+    /// The layout this window shows. The preference can change first, from Settings.
+    private var layout = Preferences.shared.viewMode
+
     func setViewMode(_ mode: ViewMode, focus: Bool) {
-        let previous = Preferences.shared.viewMode
+        let previous = layout
+        layout = mode
         let selected = previous == .columns ? columns.selectedPath : list.selectedItems.first?.path
         Preferences.shared.viewMode = mode
         if !isSearching && !showingRecents { setContent(mode == .columns ? columns : list) }

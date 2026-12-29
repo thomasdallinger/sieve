@@ -1,13 +1,15 @@
 import AppKit
 import SieveCore
 
-/// The one line on top: back and forward, the prompt, how the content is ordered, new, find.
+/// The one line on top: back and forward, the prompt, how the content is ordered, columns or list, new, find.
 /// Everything else about the view waits in the panel behind the order.
 final class TopBar: NSView {
     let back = TextButton("", "Back (⌘[)", icon: "back")
     let forward = TextButton("", "Forward (⌘])", icon: "forward")
     let filter = TextButton("", "Clear all filters (⌥⌘0)", icon: "close", trailing: true)
     let view = TextButton("", "Sort, filter and layout (⌘J)", icon: "sift")
+    let columns = TextButton("", "Show as columns (⌘1)", icon: "columns")
+    let list = TextButton("", "Show as list (⌘2)", icon: "list")
     let new = TextButton("", "New folder (⇧⌘N) or file (⌥⌘N)", icon: "plus")
     let find = FindField()
     let prompt: CommandBar
@@ -17,7 +19,7 @@ final class TopBar: NSView {
         self.prompt = prompt
         super.init(frame: .zero)
         filter.tone = Theme.accentText
-        let arrows = NSStackView(views: [back, forward]), tools = NSStackView(views: [filter, view, new])
+        let arrows = NSStackView(views: [back, forward]), tools = NSStackView(views: [filter, view, columns, list, new])
         arrows.spacing = 0
         tools.spacing = 0
         tools.detachesHiddenViews = true
@@ -42,11 +44,32 @@ final class TopBar: NSView {
 
     /// The toolbar gives its items no more room than they ask for, so the window says how much there is. It is a
     /// wish: a bar that insists on a width that doesn't fit disappears into the overflow menu.
-    func fit(_ available: CGFloat) { if width.constant != available { width.constant = max(380, available) } }
+    func fit(_ available: CGFloat) {
+        if width.constant != available { width.constant = max(380, available) }
+        tight = available < 640
+    }
+
+    /// In a narrow window the path needs the room more than the name of the order, which stays in the tooltip.
+    private var tight = false { didSet { if tight != oldValue { showOrder() } } }
+    private var order = ""
+    private func showOrder() {
+        view.title = tight ? "" : order
+        view.toolTip = tight ? "\(order): sort, filter and layout (⌘J)" : "Sort, filter and layout (⌘J)"
+    }
+
+    /// Amber marks the layout on screen. Search results have only one, so there is nothing to switch.
+    func show(layout: ViewMode, canSwitch: Bool) {
+        for (button, mode) in [(columns, ViewMode.columns), (list, .list)] {
+            button.tone = mode == layout ? Theme.accentText : .secondaryLabelColor
+            button.isEnabled = canSwitch
+            button.setAccessibilitySelected(mode == layout)
+        }
+    }
 
     /// "newest first", and the active filters as one word group that clears them.
     func show(sort: SortRule, filter options: FilterOptions) {
-        view.title = sort.key.directionLabel(ascending: sort.ascending).lowercased()
+        order = sort.key.directionLabel(ascending: sort.ascending).lowercased()
+        showOrder()
         var parts = FileCategory.allCases.filter(options.categories.contains).map { $0.title.lowercased() }
         if parts.count > 2 { parts = ["\(parts.count) kinds"] }
         if options.date != .any { parts.append(options.date.title.lowercased()) }

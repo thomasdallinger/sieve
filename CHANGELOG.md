@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Layout switch in the top bar:** columns and list are one click apart. The one on screen is amber.
+- Changing the default view in Settings now applies to the open window right away.
+- Fixed: rows no longer show through a gap above the headers of the list and search results.
+
 ## 1.0.0 (2026-12-29)
 
 ### Find things faster

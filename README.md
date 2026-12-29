@@ -7,10 +7,6 @@ Search in milliseconds, with a small model running on your own Mac.</p>
 
 ---
 
-Sieve treats searching as sifting: every name passes through a literal contains filter in milliseconds, and a small
-model running on your own Mac shakes loose the names you didn't think to type. It browses in columns, always shows
-the full file name, puts what changed last on top, and has a command bar that takes paths, commands and plain words.
-
 ## Highlights
 
 - **A command bar that understands descriptions.** ⌘L, then type a path (`~/Downloads`), a command (`mkdir Client Work`,
@@ -32,8 +28,8 @@ the full file name, puts what changed last on top, and has a command bar that ta
 - **Full names, always.** Extensions are part of the name and always shown, drawn in a quieter tone.
 - **Columns by default.** Folders tile the window edge to edge, always a whole number of them, each with its name and
   item count on top. Arrow keys move between panes, Return renames, Space peeks, ⌘↑ goes up a level.
-- **One line of controls.** Back, forward, the prompt, the current order, *new* and *find*. Sorting,
-  filters (kind, date, size), layout and hidden files share one card behind the order (⌘J). Active filters show up in
+- **One line of controls.** Back, forward, the prompt, the current order, columns or list, *new* and *find*. Sorting,
+  filters (kind, date, size) and hidden files share one card behind the order (⌘J). Active filters show up in
   the top bar until you clear them.
 - **A terminal look, without the terminal.** Monospaced type, one amber accent and a custom icon set drawn to match,
   in dark and light.
@@ -41,7 +37,7 @@ the full file name, puts what changed last on top, and has a command bar that ta
   current through FSEvents. Folders are read with `getattrlistbulk`, many entries per system call.
 
 Also included:
-- a list view with sortable headers
+- a list view with sortable headers, one click away in the top bar (⌘2)
 - a preview pane; video and audio wait for you to press play
 - new folders and files from the menu, the top bar, the column headers or the command bar, ready to be named
 - drag & drop between columns, onto sidebar places and onto breadcrumbs

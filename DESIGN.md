@@ -22,12 +22,14 @@ app: one monospaced typeface, tiled panes, and one amber signal that always mean
 
 - **Icons drawn like type.** One custom SVG set (`Sources/Sieve/Icons.swift`) on a 16-unit grid: a 1.25 pt line close
   to the stems of the typeface, square ends, sharp corners, no shading. Icons stand for places, kinds of files and the
-  few actions everybody knows (back, new, find); everything else is a lowercase word.
+  few actions everybody knows (back, columns, list, new, find); everything else is a lowercase word.
 - **Prompt.** An amber `❯` starts the top bar. The bar shows breadcrumbs, which
   also accept drops; ⌘L turns it into a line that takes paths, commands and descriptions.
 - **Find.** `find in …` sits at the end of the same line and only grows when it is used.
 - **Tiled panes.** Panes share one surface and touch, with a hairline between them. Columns divide the window evenly and
   scrolling rests on a column, so none is ever cut at the edge. The folder you are in has the bright title.
+- **Layout switch.** Columns and list sit side by side in the top bar, the one on screen in amber. Both are always
+  visible, so the other layout is never hidden behind a menu. Search results have one layout and dim the switch.
 - **View card.** Sort, filter, layout and what to show, one line each, as choices between words (⌘J).
 - **Inverse selection.** Solid amber with ink text marks where the keyboard is. An amber tint marks the trail of
   folders that led there, and drop targets.

@@ -231,7 +231,8 @@ func styleFileTable(_ table: NSTableView, rowHeight: CGFloat = Theme.rowHeight) 
 func makeScrollView(for table: NSTableView) -> NSScrollView {
     let scroll = TableScrollView(table: table)
     scroll.automaticallyAdjustsContentInsets = false
-    scroll.contentInsets = NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
+    // Above a header the inset would be a gap that rows show through while scrolling.
+    scroll.contentInsets = NSEdgeInsets(top: table.headerView == nil ? 4 : 0, left: 0, bottom: 4, right: 0)
     return scroll
 }
 
