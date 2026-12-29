@@ -1,6 +1,11 @@
-# Sieve
+<p align="center"><img src="app-icon.png" width="128" alt="Sieve icon"></p>
 
-**A fast, keyboard-first file browser for macOS: half terminal, half Finder.**
+<h1 align="center">Sieve</h1>
+
+<p align="center">A fast, keyboard-first file browser for macOS: half terminal, half Finder.<br>
+Search in milliseconds, with a small model running on your own Mac.</p>
+
+---
 
 Sieve treats searching as sifting: every name passes through a literal contains filter in milliseconds, and a small
 model running on your own Mac shakes loose the names you didn't think to type. It browses in columns, always shows
